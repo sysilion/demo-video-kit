@@ -6,6 +6,8 @@ Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural v
 
 ```sh
 dvk init my-demo && cd my-demo
+dvk check --dry-run        # run every browser action fast: missing selectors, bad navigations, console errors
+dvk review                 # contact sheet of key frames, cuts and short-form safe zones, in seconds
 dvk preview app            # fast half-resolution render of one scene
 dvk build --lang all       # English and Korean cuts
 dvk build --style promo --variants 15,30,60
@@ -15,7 +17,7 @@ dvk check                  # re-run verification on the last build
 ## Install
 
 ```sh
-brew install ffmpeg tesseract tesseract-lang uv   # tesseract is optional (OCR check); uv lets dvk run edge-tts via uvx
+brew install ffmpeg tesseract tesseract-lang uv vhs   # tesseract: OCR check; uv: runs edge-tts via uvx; vhs: real terminal scenes (all optional except ffmpeg)
 git clone https://github.com/sysilion/demo-video-kit && cd demo-video-kit
 npm install && npx playwright install chromium
 npm link                                          # puts `dvk` on your PATH
@@ -26,6 +28,7 @@ dvk doctor
 
 ## How it works
 
+0. **Set up, pre-flight, review.** `setup:` starts the app, resets and seeds its data, and waits on health URLs. `teardown:` cleans up afterwards. Every build therefore starts from identical screens. The pre-flight runs all browser actions headless in seconds and stops the build on a missing selector, a failed navigation or a console error. `dvk review` renders stills instead of video, so the problems can be fixed before the slow render.
 1. **Narration first.** Every line is synthesized (cached by voice, rate and text), trimmed of leading and trailing silence, and measured. Lines become caption cues inside their scene: lead-in, then line, gap, line.
 2. **Record to fit.** Each scene is recorded in headless Chromium through the CDP screencast, so frames are timestamped and the scene clock matches the narration clock. Actions can wait for a narration line with `cue: n`, and the scene ends once both the narration and the actions are done, plus a short hold.
 3. **Assemble.** Segments are joined with `xfade` transitions. Narration lines are placed at absolute times, loudness-normalized, and mixed with optional music that ducks under the voice through sidechain compression. Captions are rendered as images by the browser, which keeps Korean, Japanese and Chinese text safe, and burned in after the crop. Each aspect ratio therefore gets its own correctly placed captions.
@@ -44,6 +47,30 @@ dvk doctor
 | `<name>.preview.gif` | looping preview of the main demo scene |
 | `<name>.chapters.txt` | YouTube chapter list |
 | `report.json` | per-scene start, narration, action and total durations, length fit, check result |
+
+## Review sheet
+
+`dvk review` writes `out/<name>/<tag>/review/review-N.png`. For each scene it shows the first frame after the cut, the key frame (the action marked `key: true`) and the last frame before the next cut, with estimated timestamps and captions. Next to these, it shows the key frame laid out in every 9:16, 1:1 and 4:5 output, with the TikTok, Reels and Shorts UI areas in red and the caption position marked.
+
+## Short-form safe zones
+
+9:16 and 1:1 outputs keep captions out of the platform UI: the caption bar, the action buttons and the top bar. Captions are placed above the tallest bottom band and kept narrower than the button column. Every on-screen text box is also tracked during recording: highlights, labels, lower-thirds, badges and card text. Each one is mapped through the output's crop or blur layout, and the check fails if any of them falls inside a zone. Platforms are configurable per output (`{aspect: 9x16, platforms: [tiktok, reels, shorts]}`), and zones can be overridden with `safeZones:`.
+
+## Motion
+
+Cards, code, terminal and image scenes follow [motion rules](skill/references/motion-rules.md):
+
+- spring and easeOutExpo presets, never linear easing
+- entrances that combine fade, rise and scale
+- elements staggered 3–6 frames apart
+- a layered background: drifting gradient, colour grade, film grain and vignette
+- a slow push-in on stills
+
+Styles tune each of these.
+
+## Terminal scenes with vhs
+
+With [vhs](https://github.com/charmbracelet/vhs) installed (`brew install vhs`), `vhs: true` renders a terminal scene in a real shell and terminal emulator. The tape is generated from the steps; commands are typed, and their output is the output captured and masked during prepare, or `vhs: {live: true}` runs them. The scene is composited like a clip and timed to the narration. Without vhs, the HTML terminal is used.
 
 ## Styles
 
@@ -109,6 +136,7 @@ Full reference: [docs/storyboard.md](docs/storyboard.md). Examples:
 
 - [`examples/self-contained/`](examples/self-contained/storyboard.yaml): a local static page, every scene type, English and Korean, length variants. No services needed except edge-tts.
 - [`examples/log-detective.yaml`](examples/log-detective.yaml): a port of a hand-written intro video, with a real app server, real CLI output, an LLM answer streamed in the browser, and secret masking.
+- [`examples/chicle.yaml`](examples/chicle.yaml): a port of the Chicle demo, in Korean. `setup:` builds synthetic media, starts a FastAPI backend with a patched network edge and a Vite frontend, and health-checks both. The storyboard also uses role selectors, clicks computed from chart axes, an API-fetched overlay and a 9:16 Shorts cut.
 
 ## Compared with the hand-written original
 
@@ -122,7 +150,10 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 - transitions (fade, slide, wipe and more), music with ducking, and loudness normalization
 - SRT and VTT files; captions burned in after cropping, so they are placed correctly in 9:16 and 1:1
 - thumbnail, GIF, chapters (a file and embedded in the MP4), and a duration report per scene
-- a verification step: secrets, banned words, expected text, and OCR of the final frames
+- a verification step: secrets, banned words, expected text, OCR of the final frames, and short-form safe zones
+- a pre-flight dry run of every browser action, and a review sheet before rendering
+- setup and teardown with health checks and seeding, for identical screens on every build
+- motion rules (spring/expo easing, staggered entrances, layered backgrounds) and real terminals through vhs
 - styles, length fitting, multi-language builds, and a quick `preview`
 
 ## Tests
@@ -131,7 +162,7 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 npm test
 ```
 
-These cover the storyboard parser, timing math, planner, styles, caption wrapping, SRT/VTT output and the checker.
+These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker. The pre-flight and review tests drive headless Chromium against a local page.
 
 ## License
 

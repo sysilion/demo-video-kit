@@ -12,33 +12,40 @@ description: Make a narrated product demo, intro or promo video from a product, 
 ```sh
 command -v dvk || (git clone https://github.com/sysilion/demo-video-kit ~/demo-video-kit && cd ~/demo-video-kit \
   && npm install && npx playwright install chromium && npm link)
-dvk doctor      # needs ffmpeg; tesseract and uv are optional: brew install ffmpeg tesseract tesseract-lang uv
+dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang uv vhs
 ```
 
 ## Workflow
 
 1. **Understand the product.** Read its README and landing page, or the app itself. Decide which 3 to 5 things the video should prove. One idea per scene.
-2. **Scaffold.** Run `dvk init <dir> [--lang ko] [--style clean]`, then edit `<dir>/storyboard.yaml`. Use [reference/storyboard-cheatsheet.md](references/storyboard-cheatsheet.md) for the syntax.
-   - Use **real UI** wherever possible: a `browser` scene with `url` and `actions`, `serve: ./site` for local static pages, or `server:` to start the app. Use `terminal` steps that really run, so the output is genuine.
-   - Shape: hook or title card, then the core demo scene (`priority: 9`), then 1 to 3 supporting scenes, then an outro card with the URL.
-   - Write narration as short spoken sentences, one claim each. Use `cue: n` so on-screen actions happen as the line is spoken.
-   - Add `pronounce:` for acronyms, domains and versions (e.g. `SRE: S R E`, `Fly.io: Fly dot I O`).
-   - Put real secrets in `mask:` and banned words in `check.forbid`. Product names you expect on screen go in `check.expect`.
-3. **Choose voice, style and length.** See [reference/voices-styles-length.md](references/voices-styles-length.md).
-   - Korean: `ko: { voice: ko-KR-SunHiNeural }` (female) or `ko-KR-InJoonNeural` (male). English: `en-US-AndrewNeural` or `en-US-AriaNeural`.
-   - Style by purpose: SaaS or landing page → `clean`; CLI or developer tool → `dev`; launch or social → `promo`; how-to → `tutorial`; Shorts or Reels → `shorts`.
-   - Length: product page 60s, social 30s, teaser 15s. Write `short` and `long` narration variants for the main scenes, or pass `--auto-variants simple|llm`.
-4. **Preview fast.** Run `dvk preview <scene-id>` (half resolution, no extras). Extract a few frames to look at: `ffmpeg -i <mp4> -vf fps=1/2,scale=640:-1,tile=4x2 -frames:v 1 /tmp/t.png`. Then fix selectors, zoom targets and pacing.
-5. **Plan the length.** Run `dvk plan --duration 30 [--style promo]`. If it reports ✗, add short variants, lower the priority of optional scenes, or trim actions.
-6. **Build.** Run `dvk build [--lang all] [--style X] [--duration 30 | --variants 15,30,60]`. Outputs go to `out/<name>/<lang>[-style][-Ns]/`: `<name>.mp4`, `-9x16.mp4`, `.srt`/`.vtt`, `.thumbnail.png`, `.preview.gif`, `.chapters.txt`, `report.json`.
-7. **Check.** The build runs the check automatically and exits non-zero on a forbidden string, a secret or missing expected text. To re-run it alone: `dvk check [--lang ko]`. Never ship a video that failed the check: fix the source and mask, then rebuild.
-8. **Report.** Give the absolute paths of the MP4s, the per-scene table and the total from the build log, and anything in `report.json.length.notes`.
+2. **Scaffold.** Run `dvk init <dir> [--lang ko] [--style clean]`, then edit `<dir>/storyboard.yaml`. Use [references/storyboard-cheatsheet.md](references/storyboard-cheatsheet.md) for the syntax.
+   - Use **real UI**: a `browser` scene with `url` and `actions`, plus a `terminal` scene whose steps really run (`vhs: true` gives a real terminal).
+   - Make every build start from the same state with `setup:` and `teardown:`: start the app (`start:` + `wait:` health URL), reset or seed data (`run:`, `http:`), and generate fixtures (`creates:` skips work that is already done).
+   - Shape: hook or title card, then the core demo scene (`priority: 9`, `required: true`), then 1 to 3 supporting scenes, then an outro card with the URL.
+   - Write narration as short spoken sentences, one claim each. Use `cue: n` so actions happen as the line is spoken. Mark the money shot with `key: true`.
+   - Add `pronounce:` for acronyms and domains. Put secrets in `mask:`, banned words in `check.forbid`, and must-see text in `check.expect`.
+3. **Choose voice, style and length.** See [references/voices-styles-length.md](references/voices-styles-length.md). Motion is handled by the style; [references/motion-rules.md](references/motion-rules.md) has the rules for any custom `html:`.
+4. **Dry run.** `dvk check --dry-run` runs every browser action in seconds. It fails with the scene, the step and the selector for a missing element, a failed navigation or a console error. Fix these first. `dvk build` also runs it.
+5. **Review sheet, then fix, before the full render.** Run `dvk review [--style X] [--duration N]` (seconds, no TTS playback). Open each `review-N.png` it prints and **look at it**. For every scene it shows the first frame after the cut, the key frame and the last frame before the next cut, plus 9:16 and 1:1 mock-ups with the TikTok, Reels and Shorts UI areas in red. Check for:
+   - empty or half-loaded screens, a wrong page, or a key frame that doesn't show the point of its narration
+   - UI text too small to read at 1080p (fix with `zoomPage: 1.3`), and highlights or zooms on the wrong element
+   - jarring cuts: two very different frames side by side with no reason
+   - text, highlights or captions under the red safe zones (move them, change `fit`/`focus`, or narrow `platforms:`)
+   - estimated timing that runs too long or too short
+
+   Fix the storyboard and re-run `dvk review` until the sheet is clean. Only then render.
+6. **Preview fast** if motion needs checking: `dvk preview <scene-id>` renders at half resolution.
+7. **Build.** Run `dvk build [--lang all] [--style X] [--duration 30 | --variants 15,30,60]`. The order is: pre-flight, then narration, then recording, then assembly, then the check. Outputs go to `out/<name>/<lang>[-style][-Ns]/`: `<name>.mp4`, `-9x16.mp4`, `-1x1.mp4`, `.srt`/`.vtt`, `.thumbnail.png`, `.preview.gif`, `.chapters.txt`, `report.json`.
+8. **Check.** The build fails on a secret, a forbidden word, missing expected text, or text or captions inside a short-form safe zone. To re-run the check alone: `dvk check`. Never ship a video that failed the check.
+9. **Report.** Give the absolute paths of the MP4s and the review sheet, the per-scene table and the total from the build log, and anything in `report.json` under `length.notes` or `safeZones`.
 
 ## Iterating
 
 - **Narration finishes before the actions do,** leaving long silence: add narration, or use `pause:` less. **Actions are cut off:** add a `cue:` or a later line.
 - **Wrong word sounds:** add a `pronounce:` entry, or give the line as `{text: ..., say: ...}`.
 - **The page is too small at 1080p:** set `zoomPage: 1.4` on the scene. To focus on a detail: `zoom: "#selector"` and later `zoom: out`.
-- **A selector isn't found:** the build log prints `! highlight: no element...`. Use `text=Visible label`.
+- **A selector isn't found:** `dvk check --dry-run` names the scene, step and selector. Use `text=Visible label`, `{role: tab, name: "/Chat/"}`, or `optional: true` for elements that only sometimes appear.
+- **Screens differ between builds:** move the state into `setup:` (fresh DB, seed calls), so the pre-flight, the review and the build each start from scratch.
+- **Real terminal:** `brew install vhs`, then set `vhs: true` on terminal scenes. It falls back to the HTML terminal when vhs is missing.
 - **edge-tts is offline:** the build falls back to macOS `say` for the whole video. Rebuild when the network is back. TTS is cached in `.dvk-cache/`.
 - **OCR misses Korean text:** `brew install tesseract-lang`. Page text is checked even without OCR.

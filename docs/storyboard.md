@@ -19,11 +19,17 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `pronounce` | | `{"Fly.io": "Fly dot I O"}`: spoken text only; captions keep the original |
 | `serve` | | a static directory served on a free port; use `{{base}}` in URLs |
 | `baseUrl` | | used instead of `serve` for a live site |
-| `server` | | `{command, cwd, url, ready, env, timeout}`: starts an app before recording and stops it afterwards |
+| `server` | | `{command, cwd, url, ready, env, timeout}`: shorthand for a single `setup` start step |
+| `setup`, `teardown` | | lists of steps, run before every build, pre-flight and review, and after them: `run: cmd` (+ `creates: path` to skip when done), `start: cmd` (+ `wait: url`, `timeout`, `log`, `name`), `http: {url, method, json, body, headers, expect}`, `wait: url`, `sleep: sec`. Each step takes `cwd` and `env` |
+| `env` | | environment for setup steps |
+| `cookies` | | `[{name, value, url}]` added to every browser scene |
+| `safeZones` | built-in | extra or overridden platform zones: `{tiktok: [{name, x, y, w, h}]}` in a 1080×1920 (or 1080×1080) frame |
+| `terminal` | | `{engine: vhs}` renders every terminal scene with vhs |
+| `motion` | from style | `{ease: expo, spring, quint; stagger: 3–6 frames; enter: {rise, scale, duration}; background: {drift, grade, grain, vignette}; stillZoom}` |
 | `captions` | burn + srt + vtt | `{burn, srt, vtt, maxChars, persistent, style: {scale, background, color, font, weight}}`; `captions: false` turns off burn-in |
 | `music` | | `{file, volume: 0.18, duck: true, ratio, threshold}` or just a path; bring your own track |
-| `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, dir}`; use `false` to skip one |
-| `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1}` |
+| `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1, platforms: [tiktok, reels, shorts] or false}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, dir}`; use `false` to skip one |
+| `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex]}` |
 | `mask` | | regexes replaced with `••••••` in page text and terminal output |
 | `badge` | | small corner label on every scene |
 | `locale`, `timezone` | from lang | passed to the browser |
@@ -75,11 +81,15 @@ Every scene has these fields:
 | `cue: n` | waits until narration line `n` (0-based) starts |
 | `eval: "js"` | |
 
-Any action can also take `cue: n` or `at: seconds` to wait before running.
+Any action can also take `cue: n` or `at: seconds` to wait before running, `optional: true` to skip it when the target is absent, and `key: true` to mark the review sheet's key frame.
+
+Targets can be a CSS selector, `text=Label`, `{text, exact}` or `{role: button, name: "Save" or "/regex/", exact}`. A `click` can also take `{x, y}` or `{js: "expression returning {x, y}"}`.
 
 ### terminal
 
 `title`, `prompt`, `typeDelay`, `steps`. A step is either a string (run it and show its real output) or `{cmd, exec, cwd, env, output, run, allowFail, lineDelay, pause, think, maxLines, cue}`. `exec` is what actually runs when it differs from the `cmd` shown on screen. `output` replays scripted text without running anything. ANSI codes are stripped and `mask` patterns are applied.
+
+With `vhs: true` (or `vhs: {theme, fontSize, typingSpeed, padding, margin, background, live, cwd}`), the scene is rendered by charmbracelet/vhs. Commands are typed into a real bash. By default each command replays its captured, masked output; `live: true` runs them instead.
 
 ### code
 
@@ -142,6 +152,11 @@ brand:
 clean:                 # redefining a built-in extends it
   transition: { duration: 0.8 }
 ```
+
+## Pre-flight and review
+
+- `dvk check --dry-run` runs `setup`, then every browser scene's actions with no waits or easing. It reports `scene step N (verb selector): kind: message` for missing elements, HTTP ≥ 400 or failed navigations and requests, and console errors (filter these with `check.ignoreConsole`). `dvk build` runs it first (`--no-preflight` to skip).
+- `dvk review` writes contact sheets with the in, key and out frames of every scene, estimated timestamps, captions, and safe-zone mock-ups for each short-form output.
 
 ## Length planner
 

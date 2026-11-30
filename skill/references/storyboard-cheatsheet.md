@@ -13,7 +13,14 @@ voice:
   backend: edge
   ko: { voice: ko-KR-SunHiNeural }
   en: { voice: en-US-AndrewNeural }
-serve: ./site                # or baseUrl: https://acme.dev, or server: {command, url, ready, cwd, env}
+serve: ./site                # or baseUrl: https://acme.dev
+setup:                       # identical screens every build; torn down afterwards
+  - run: rm -f data/demo.db && ./seed.sh
+  - start: npm run dev -- --port 5173
+    wait: http://127.0.0.1:5173/health
+  - http: { url: "http://127.0.0.1:5173/api/reset", json: { demo: true } }
+teardown: [rm -rf tmp]
+cookies: [{ name: consent, value: "yes", url: "http://127.0.0.1:5173" }]
 pronounce: { API: 에이피아이 }
 mask: ["sk-[A-Za-z0-9]+"]
 outputs: { formats: [16x9, 9x16] }
@@ -45,6 +52,7 @@ scenes:
       - cue: 1
       - highlight: ".results li:first-child"
         label: 첫 결과
+        key: true                            # key frame on the review sheet
       - cue: 2
       - clear
       - click: "text=저장"
@@ -56,6 +64,7 @@ scenes:
   - id: cli
     type: terminal
     priority: 4
+    vhs: true                                # real terminal via vhs (falls back to HTML)
     steps:
       - acme --version                       # real command, real output
       - { cmd: acme sync, output: "✓ 12 files synced" }   # scripted
@@ -76,4 +85,7 @@ scenes:
 ```
 
 Action verbs: `goto click hover type press select wait pause waitFor scroll highlight spotlight zoom unzoom lowerThird clear cue eval`.
+Targets: a CSS selector, `text=Label`, `{text: ..., exact: true}`, `{role: tab, name: "/regex/"}`, or for click `{x, y}` or `{js: "expr returning {x, y}"}`.
+Action options: `cue: n`, `at: sec`, `optional: true`, `key: true`, `timeout: sec`.
+Short-form output: `outputs: { formats: [16x9, { aspect: 9x16, platforms: [tiktok, reels, shorts], fit: blur }] }`.
 Other scene types: `image` (`src`, `fit`, `kenburns`) and `video` (`src`, `start`, `duration: clip`).
