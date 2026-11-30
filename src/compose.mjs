@@ -9,10 +9,18 @@ import { filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
 const X264 = (fast) => ["-c:v", "libx264", "-preset", fast ? "veryfast" : "medium", "-crf", fast ? "24" : "18", "-pix_fmt", "yuv420p"];
 
 // pad: extra seconds of frozen last frame (used to land a cut exactly on its target length)
-export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0 }) {
+// frame: {inset, color} shows the recording smaller, centred on a flat colour ("product shot")
+export function frameFilter(width, height, frame) {
+  if (!frame?.inset || frame.inset >= 1) return `scale=${width}:${height}:flags=lanczos`;
+  const w = even(width * frame.inset), h = even(height * frame.inset);
+  const color = String(frame.color || "#000000").replace(/^#/, "0x");
+  return `scale=${w}:${h}:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${color}`;
+}
+
+export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0, frame }) {
   const tp = pad > 0.01 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : "";
   await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concat,
-    "-vf", `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p${tp}`, "-t", (duration + pad).toFixed(3),
+    "-vf", `fps=${fps},${frameFilter(width, height, frame)},format=yuv420p${tp}`, "-t", (duration + pad).toFixed(3),
     ...X264(fast), "-r", String(fps), "-an", out]);
   return out;
 }
@@ -58,13 +66,15 @@ export async function mixAudio(lines, total, out, { music, workDir }) {
   } else {
     // amix of many inputs is fine; batches keep the command line sane
     const filterFile = path.join(workDir, "narration.filter");
-    const parts = lines.map((l, i) => `[${i}:a]adelay=${Math.round(l.at * 1000)}:all=1[d${i}]`);
+    // l.volume: sound effects sit under the voice
+    const parts = lines.map((l, i) => `[${i}:a]${l.volume != null ? `volume=${l.volume},` : ""}adelay=${Math.round(l.at * 1000)}:all=1[d${i}]`);
     const filter = parts.join(";\n") + ";\n" + lines.map((_, i) => `[d${i}]`).join("") +
-      `amix=inputs=${lines.length}:normalize=0:dropout_transition=0,apad,atrim=0:${total.toFixed(3)},` +
+      // bounded pad (not apad + atrim): an endless apad feeding loudnorm occasionally never terminated
+      `amix=inputs=${lines.length}:normalize=0:dropout_transition=0,apad=whole_dur=${total.toFixed(3)},atrim=0:${total.toFixed(3)},` +
       `loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]`;
     fs.writeFileSync(filterFile, filter);
     await run("ffmpeg", ["-y", "-v", "error", ...lines.flatMap((l) => ["-i", l.wav]), ...filterScriptArgs(filterFile),
-      "-map", "[a]", voice]);
+      "-map", "[a]", "-t", total.toFixed(3), voice]);
   }
   if (!music?.file) { fs.copyFileSync(voice, out); return out; }
   if (!fs.existsSync(music.file)) throw new Error(`music file not found: ${music.file}`);
@@ -132,12 +142,14 @@ export async function renderCaptionPNGs(browser, cues, size, dir, style = {}, { 
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const fs_ = Math.round(Math.min(size.w, size.h) * (style.scale ?? 1) * (size.w > size.h ? 0.034 : size.w === size.h ? 0.042 : 0.046));
+  // style.stroke: outlined meme-style text on no box
+  const stroke = style.stroke ? `-webkit-text-stroke:${Math.max(2, Math.round(fs_ * 0.1))}px ${style.stroke};paint-order:stroke fill;text-shadow:0 ${Math.round(fs_ * 0.06)}px 0 ${style.stroke};` : "";
   await page.setContent(`<html><head><style>
     html,body{margin:0;background:transparent}
     #c{display:inline-block;max-width:${Math.round(Math.min(size.w * 0.86, maxWidth ?? Infinity))}px;padding:${Math.round(fs_ * 0.38)}px ${Math.round(fs_ * 0.8)}px;border-radius:${Math.round(fs_ * 0.4)}px;
       background:${style.background || "rgba(8,8,12,.78)"};color:${style.color || "#fff"};text-align:center;
       font:${style.weight || 650} ${fs_}px/1.38 ${style.font || `"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",ui-sans-serif,system-ui,-apple-system,sans-serif`};
-      word-break:keep-all;letter-spacing:-.005em;text-shadow:0 1px 2px rgba(0,0,0,.5)}
+      word-break:keep-all;letter-spacing:-.005em;text-shadow:0 1px 2px rgba(0,0,0,.5);${stroke}${style.uppercase ? "text-transform:uppercase;" : ""}}
   </style></head><body><div id="c"></div></body></html>`);
   await page.evaluate(() => document.fonts.ready);
   const out = [];
