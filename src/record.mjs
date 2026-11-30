@@ -1,0 +1,321 @@
+// Records one scene as a timestamped frame sequence using the CDP screencast,
+// driving browser actions (or the built-in stage) in sync with narration cues.
+import fs from "node:fs";
+import path from "node:path";
+import { createRequire } from "node:module";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { mkdirp, sleep } from "./util.mjs";
+
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+const require = createRequire(import.meta.url);
+export async function launchBrowser() {
+  const { chromium } = await import("playwright");
+  return chromium.launch({ args: ["--font-render-hinting=none", "--disable-lcd-text", "--hide-scrollbars"] });
+}
+
+const THEMES = ["dark", "light", "midnight", "sunset"];
+function themeVars(theme) {
+  const v = {};
+  if (theme.accent) v["--accent"] = theme.accent, v["--dvk-accent"] = theme.accent;
+  if (theme.accent2) v["--accent2"] = theme.accent2;
+  if (theme.background) v["--bg"] = theme.background;
+  if (theme.foreground) v["--ink"] = theme.foreground;
+  if (theme.font) v["--font"] = theme.font, v["--dvk-font"] = theme.font;
+  if (theme.mono) v["--mono"] = theme.mono;
+  return v;
+}
+const DEFAULT_ACCENT = { dark: "#a78bfa", light: "#6d28d9", midnight: "#60a5fa", sunset: "#fb923c" };
+
+// Screencast frames -> files + timestamps. Frames only arrive when pixels change.
+async function startCapture(page, dir, { width, height, quality = 92 }) {
+  const cdp = await page.context().newCDPSession(page);
+  const frames = [];
+  let n = 0, writes = [];
+  cdp.on("Page.screencastFrame", ({ data, metadata, sessionId }) => {
+    cdp.send("Page.screencastFrameAck", { sessionId }).catch(() => {});
+    const f = path.join(dir, `f${String(n++).padStart(6, "0")}.jpg`);
+    frames.push({ t: metadata.timestamp, f });
+    writes.push(fs.promises.writeFile(f, Buffer.from(data, "base64")));
+  });
+  await cdp.send("Page.startScreencast", { format: "jpeg", quality, maxWidth: width, maxHeight: height, everyNthFrame: 1 });
+  return {
+    frames,
+    async stop() {
+      await cdp.send("Page.stopScreencast").catch(() => {});
+      await Promise.all(writes);
+      await cdp.detach().catch(() => {});
+    },
+  };
+}
+
+// Build an ffconcat list covering [t0, t1] (epoch seconds) from change-only frames.
+export function framesToConcat(frames, t0, t1) {
+  const sorted = [...frames].sort((a, b) => a.t - b.t);
+  let startIdx = 0;
+  for (let i = 0; i < sorted.length; i++) if (sorted[i].t <= t0) startIdx = i;
+  const used = sorted.slice(startIdx).filter((f) => f.t < t1);
+  if (!used.length) throw new Error("no frames captured");
+  const lines = ["ffconcat version 1.0"];
+  used.forEach((fr, i) => {
+    const start = Math.max(fr.t, t0);
+    const end = i < used.length - 1 ? Math.max(used[i + 1].t, t0) : t1;
+    const d = Math.max(0, end - start);
+    if (d <= 0 && i < used.length - 1) return;
+    lines.push(`file '${fr.f}'`, `duration ${d.toFixed(4)}`);
+  });
+  lines.push(`file '${used[used.length - 1].f}'`); // concat demuxer quirk: repeat last frame
+  return lines.join("\n") + "\n";
+}
+
+// Human-ish mouse path: eased movement with a slight arc, ~60 fps.
+async function glide(page, from, to, ms) {
+  const steps = Math.max(8, Math.round(ms / 16));
+  const dx = to.x - from.x, dy = to.y - from.y;
+  const bend = Math.min(80, Math.hypot(dx, dy) * 0.12) * (Math.random() < 0.5 ? -1 : 1);
+  for (let i = 1; i <= steps; i++) {
+    const t = i / steps, e = t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2;
+    const arc = Math.sin(Math.PI * t) * bend;
+    const nx = -dy / (Math.hypot(dx, dy) || 1), ny = dx / (Math.hypot(dx, dy) || 1);
+    await page.mouse.move(from.x + dx * e + nx * arc, from.y + dy * e + ny * arc);
+    await sleep(ms / steps);
+  }
+}
+
+function target(page, a, key) {
+  const sel = a[key] ?? a.selector;
+  if (typeof sel === "object" && sel.text) return page.getByText(sel.text, { exact: !!sel.exact }).first();
+  if (typeof sel === "string" && sel.startsWith("text=")) return page.getByText(sel.slice(5)).first();
+  return page.locator(sel).first();
+}
+
+async function moveTo(page, loc, state) {
+  await loc.waitFor({ state: "visible", timeout: 15000 });
+  await loc.scrollIntoViewIfNeeded().catch(() => {});
+  await sleep(120);
+  const b = await loc.boundingBox();
+  if (!b) throw new Error("element has no box");
+  const to = { x: b.x + b.width / 2 + (Math.random() - 0.5) * Math.min(10, b.width / 4), y: b.y + b.height / 2 };
+  const from = state.mouse;
+  const dist = Math.hypot(to.x - from.x, to.y - from.y);
+  await glide(page, from, to, Math.min(1100, 350 + dist * 0.45));
+  state.mouse = to;
+  return to;
+}
+
+// Runs storyboard actions. `clock()` = seconds since scene start, `cues` = narration windows.
+async function runActions(page, scene, ctx) {
+  const { cues, clock, state } = ctx;
+  const waitUntil = async (sec) => { const d = sec - clock(); if (d > 0) await sleep(d * 1000); };
+  for (const a of scene.actions) {
+    if (a.cue != null && a.verb !== "cue") await waitUntil(cues[a.cue]?.start ?? 0);
+    if (a.at != null) await waitUntil(a.at);
+    const ms = (v, d) => (v == null ? d : v > 50 ? v : v * 1000); // accept seconds or ms
+    switch (a.verb) {
+      case "goto": await page.goto(ctx.url(a.goto), { waitUntil: a.waitUntil || "load" }); break;
+      case "click": {
+        const loc = target(page, a, "click");
+        const p = await moveTo(page, loc, state);
+        await sleep(140);
+        await page.mouse.down(); await sleep(90); await page.mouse.up();
+        await sleep(a.after ?? 350);
+        void p;
+        break;
+      }
+      case "hover": await moveTo(page, target(page, a, "hover"), state); await sleep(a.after ?? 300); break;
+      case "type": {
+        const sel = a.into || a.selector;
+        if (sel) {
+          const loc = target(page, { s: sel }, "s");
+          await moveTo(page, loc, state);
+          await page.mouse.down(); await page.mouse.up();
+          if (a.clear) await loc.fill("");
+        }
+        const base = a.delay ?? 55;
+        for (const ch of String(a.type)) {
+          await page.keyboard.type(ch);
+          // human rhythm: jitter, slower after spaces/punctuation, occasional micro-pause
+          let d = base * (0.5 + Math.random());
+          if (/[\s.,!?]/.test(ch)) d += base * 0.8;
+          if (Math.random() < 0.04) d += 160;
+          await sleep(d);
+        }
+        if (a.enter || a.submit) { await sleep(250); await page.keyboard.press("Enter"); }
+        await sleep(a.after ?? 250);
+        break;
+      }
+      case "press": await page.keyboard.press(a.press); await sleep(a.after ?? 250); break;
+      case "select": await target(page, { s: a.select }, "s").selectOption(a.value); break;
+      case "wait":
+      case "pause": {
+        const v = a[a.verb];
+        if (typeof v === "number") await sleep(ms(v, 0));
+        else if (v && typeof v === "object" && v.text) await page.getByText(v.text).first().waitFor({ timeout: ms(v.timeout, 60000) });
+        else if (v && typeof v === "object" && v.selector) await page.locator(v.selector).first().waitFor({ timeout: ms(v.timeout, 60000) });
+        else if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: 60000 });
+        break;
+      }
+      case "waitFor": {
+        const v = a.waitFor;
+        if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: ms(a.timeout, 60000) });
+        else if (v.text) await page.getByText(v.text).first().waitFor({ timeout: ms(a.timeout ?? v.timeout, 60000) });
+        else if (v.function) await page.waitForFunction(v.function, null, { timeout: ms(a.timeout ?? v.timeout, 60000) });
+        else if (v.selector) await page.locator(v.selector).first().waitFor({ timeout: ms(a.timeout ?? v.timeout, 60000) });
+        break;
+      }
+      case "cue": await waitUntil(cues[a.cue]?.start ?? 0); break;
+      case "scroll": {
+        const v = a.scroll;
+        await page.evaluate((v) => {
+          const behavior = "smooth";
+          if (typeof v === "number") return scrollTo({ top: v, behavior });
+          if (v === "bottom") return scrollTo({ top: document.body.scrollHeight, behavior });
+          if (v === "top") return scrollTo({ top: 0, behavior });
+          if (v.by != null) return scrollBy({ top: v.by, behavior });
+          const sel = typeof v === "string" ? v : v.to;
+          const el = document.querySelector(sel);
+          if (el) scrollTo({ top: el.getBoundingClientRect().top + scrollY - (v.offset ?? 120), behavior });
+        }, v);
+        await sleep(a.after ?? 900);
+        break;
+      }
+      case "highlight": {
+        const ok = await page.evaluate(([s, o]) => window.__dvk.highlight(s, o), [selOf(a.highlight), { label: a.label, pad: a.pad }]);
+        if (!ok) ctx.warn(`highlight: no element for ${JSON.stringify(a.highlight)}`);
+        await sleep(ms(a.hold, 0));
+        if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
+        break;
+      }
+      case "spotlight": {
+        if (a.spotlight === false || a.spotlight === "off") { await page.evaluate(() => window.__dvk.clearMarks()); break; }
+        const ok = await page.evaluate(([s, o]) => window.__dvk.spotlight(s, o), [selOf(a.spotlight), { pad: a.pad }]);
+        if (!ok) ctx.warn(`spotlight: no element for ${JSON.stringify(a.spotlight)}`);
+        await sleep(ms(a.hold, 0));
+        if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
+        break;
+      }
+      case "zoom": {
+        const z = a.zoom;
+        if (z === false || z === "out" || z === 1) { await page.evaluate((o) => window.__dvk.unzoom(o), { ms: a.ms ?? 800 }); await sleep(a.ms ?? 800); break; }
+        const tgt = Array.isArray(z) ? z : selOf(typeof z === "object" && !Array.isArray(z) ? z.target ?? z : z);
+        const ok = await page.evaluate(([t, o]) => window.__dvk.zoomTo(t, o), [tgt, { scale: a.scale ?? z.scale ?? 1.8, ms: a.ms ?? 900 }]);
+        if (!ok) ctx.warn(`zoom: no element for ${JSON.stringify(z)}`);
+        await sleep((a.ms ?? 900) + 100);
+        break;
+      }
+      case "unzoom": await page.evaluate((o) => window.__dvk.unzoom(o), { ms: a.ms ?? 800 }); await sleep(a.ms ?? 800); break;
+      case "lowerThird": {
+        const l = a.lowerThird;
+        if (!l) await page.evaluate(() => window.__dvk.lowerThird(""));
+        else await page.evaluate(([t, s]) => window.__dvk.lowerThird(t, s), typeof l === "string" ? [l, ""] : [l.title, l.subtitle || ""]);
+        if (a.hold) { await sleep(ms(a.hold, 0)); await page.evaluate(() => window.__dvk.lowerThird("")); }
+        break;
+      }
+      case "clear": await page.evaluate(() => { window.__dvk.clearMarks(); window.__dvk.lowerThird(""); }); await sleep(300); break;
+      case "eval": await page.evaluate(a.eval); break;
+    }
+    if (ctx.snap) ctx.snap(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
+  }
+}
+const selOf = (v) => (v && typeof v === "object" && v.text ? v.text : v);
+
+/**
+ * Record one scene.
+ * @returns {{ concat: string, actionsEnd: number, duration: number, text: string }}
+ */
+export async function recordScene(browser, scene, sb, { cues, audio, dir, scale = 1, warn = console.warn, resolveUrl, termSteps }) {
+  const W = sb.video.width, H = sb.video.height;
+  mkdirp(dir);
+  fs.rmSync(dir, { recursive: true, force: true }); mkdirp(dir);
+  const ctx = await browser.newContext({
+    viewport: { width: W, height: H }, deviceScaleFactor: 1,
+    colorScheme: sb.theme.preset === "light" ? "light" : "dark",
+    locale: scene.locale || sb.locale || (sb.lang === "ko" ? "ko-KR" : "en-US"),
+    timezoneId: sb.timezone || undefined,
+  });
+  await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
+  const page = await ctx.newPage();
+  const texts = [];
+  const preset = THEMES.includes(sb.theme.preset) ? sb.theme.preset : "dark";
+  const vars = { "--dvk-accent": DEFAULT_ACCENT[preset], ...themeVars(sb.theme), ...themeVars(scene.theme || {}) };
+  const state = { mouse: { x: W * 0.62, y: H * 0.7 } };
+
+  // 1) set the scene up off-camera
+  if (scene.type === "browser") {
+    if (scene.url) await page.goto(resolveUrl(scene.url), { waitUntil: scene.waitUntil || "load" });
+    if (scene.css) await page.addStyleTag({ content: scene.css });
+    if (scene.zoomPage) await page.addStyleTag({ content: `body{zoom:${scene.zoomPage}}` });
+    if (scene.setup) await page.evaluate(scene.setup);
+  } else {
+    await page.goto(pathToFileURL(path.join(HERE, "stage", "stage.html")).href);
+    await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
+    if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
+    const opts = { duration: audio, steps: termSteps };
+    if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
+    if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
+    await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
+  }
+  await page.evaluate((v) => window.__dvk.theme(v), vars);
+  const mask = [...(sb.mask || []), ...(scene.mask || [])];
+  if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
+  await page.evaluate(() => document.fonts?.ready);
+  await sleep(250);
+
+  // 2) roll camera
+  const frameDir = mkdirp(path.join(dir, "frames"));
+  const cap = await startCapture(page, frameDir, { width: Math.round(W * scale), height: Math.round(H * scale) });
+  for (let i = 0; i < 40 && !cap.frames.length; i++) await sleep(25);
+  if (!cap.frames.length) await page.evaluate(() => { document.body.style.outline = "1px solid transparent"; });
+  const t0 = Date.now() / 1000;
+  const clock = () => Date.now() / 1000 - t0;
+  const badge = scene.badge ?? sb.badge;
+  if (badge) await page.evaluate((b) => window.__dvk.badge(b), badge);
+  const lt = scene.lowerThird;
+  const lowerThird = lt ? (async () => {
+    await sleep((lt.at ?? 0.6) * 1000);
+    await page.evaluate(([t, s]) => window.__dvk.lowerThird(t, s), [lt.title || lt, lt.subtitle || ""]);
+    await sleep((lt.hold ?? 4.5) * 1000);
+    await page.evaluate(() => window.__dvk.lowerThird(""));
+  })() : Promise.resolve();
+
+  let action;
+  if (scene.type === "browser") {
+    action = runActions(page, scene, { cues, clock, state, warn, url: resolveUrl, snap: (t) => texts.push(t) });
+  } else {
+    action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps }]);
+  }
+  const fixed = scene.duration;
+  await Promise.all([action, sleep((fixed ?? 0) * 1000)]);
+  const actionsEnd = clock();
+  const hold = scene.hold ?? sb.timing.hold;
+  const want = fixed != null ? Math.max(fixed, audio) : Math.max(audio + hold, actionsEnd + Math.min(hold, 0.3), 2);
+  const rest = want - clock();
+  if (rest > 0) await sleep(rest * 1000);
+  await lowerThird.catch(() => {});
+  texts.push(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
+  const t1 = Date.now() / 1000;
+  await cap.stop();
+  await ctx.close();
+  const concat = path.join(dir, "frames.ffconcat");
+  fs.writeFileSync(concat, framesToConcat(cap.frames, t0, t1));
+  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n") };
+}
+
+let hljsSrc;
+function bundleHljs() {
+  // Inline the CommonJS core + common languages into one browser script.
+  if (hljsSrc) return hljsSrc;
+  const dir = path.dirname(require.resolve("highlight.js/package.json"));
+  const common = fs.readFileSync(path.join(dir, "lib", "common.js"), "utf8");
+  const core = fs.readFileSync(path.join(dir, "lib", "core.js"), "utf8");
+  const mods = {};
+  for (const m of common.matchAll(/require\('\.\/languages\/([\w-]+)'\)/g)) {
+    mods[m[1]] = fs.readFileSync(path.join(dir, "lib", "languages", `${m[1]}.js`), "utf8");
+  }
+  const defs = Object.entries(mods).map(([k, src]) =>
+    `R["./languages/${k}"]=function(){var module={exports:{}};var exports=module.exports;${src}\nreturn module.exports;};`).join("\n");
+  hljsSrc = `var R={};R["./core"]=function(){var module={exports:{}};var exports=module.exports;${core}\nreturn module.exports;};\n${defs}
+var C={};function require(p){p=p.replace(/\\.js$/,"");if(!(p in C))C[p]=R[p]();return C[p];}
+${common}`;
+  return hljsSrc;
+}
+const round = (x) => Math.round(x * 1000) / 1000;

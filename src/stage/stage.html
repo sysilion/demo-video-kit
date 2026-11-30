@@ -1,0 +1,173 @@
+<!doctype html>
+<html>
+<head>
+<meta charset="utf-8">
+<title>dvk stage</title>
+<style>
+:root{--bg:#0e0d12;--bg2:#17151f;--ink:#f4f2ec;--mute:#a19e95;--accent:#a78bfa;--accent2:#34d399;--line:#2c2a33;
+  --font:"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",ui-sans-serif,system-ui,-apple-system,"Helvetica Neue",sans-serif;
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,"D2Coding","Apple SD Gothic Neo",monospace}
+:root[data-theme=light]{--bg:#f7f6f2;--bg2:#ffffff;--ink:#16151a;--mute:#5d5a66;--line:#dedbe4;--accent:#6d28d9;--accent2:#047857}
+:root[data-theme=midnight]{--bg:#070b18;--bg2:#0e1530;--ink:#eef2ff;--mute:#94a3c4;--line:#1f2a4a;--accent:#60a5fa;--accent2:#f472b6}
+:root[data-theme=sunset]{--bg:#1a0f14;--bg2:#2a1720;--ink:#fff4ec;--mute:#d8b7a8;--line:#4a2a33;--accent:#fb923c;--accent2:#facc15}
+*{box-sizing:border-box}
+html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--font);word-break:keep-all;overflow-wrap:anywhere}
+body{background:radial-gradient(1200px 700px at 85% -10%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 60%),
+  radial-gradient(900px 600px at -10% 110%,color-mix(in srgb,var(--accent2) 10%,transparent),transparent 60%),var(--bg)}
+.scene{position:absolute;inset:0;padding:6.5vw 8.3vw 11vw;display:flex;flex-direction:column;justify-content:center}
+.kicker{font-size:1.6vw;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:1.6vw;font-weight:650}
+h1{font-size:6.2vw;line-height:1.05;margin:0 0 1.5vw;font-weight:800;letter-spacing:-.025em}
+h1.md{font-size:4.6vw}
+.sub{font-size:2.35vw;line-height:1.38;color:var(--mute);margin:0;max-width:80vw}
+.sub b,.sub strong{color:var(--ink)} .sub em{color:var(--accent);font-style:normal}
+ul.bul{list-style:none;padding:0;margin:2.4vw 0 0;display:flex;flex-direction:column;gap:1.1vw}
+ul.bul li{font-size:2.1vw;line-height:1.35;display:flex;gap:1vw;align-items:baseline;color:var(--ink)}
+ul.bul li::before{content:"";flex:none;width:.75vw;height:.75vw;border-radius:50%;background:var(--accent);transform:translateY(-.25vw)}
+.logo{height:5.5vw;margin-bottom:2vw;align-self:flex-start}
+.center{align-items:center;text-align:center}.center .sub{margin:0 auto}.center ul.bul{align-items:center}.center .logo{align-self:center}
+.fade{opacity:0;transform:translateY(18px);animation:in .7s cubic-bezier(.2,.8,.2,1) forwards}
+.hidden{opacity:0;transform:translateY(18px);transition:opacity .6s,transform .6s cubic-bezier(.2,.8,.2,1)}
+.hidden.show{opacity:1;transform:none}
+@keyframes in{to{opacity:1;transform:none}}
+/* window chrome shared by terminal and code */
+.win{background:var(--bg2);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45);display:flex;flex-direction:column;max-height:100%}
+.win .bar{height:2.7vw;min-height:40px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:.6vw;padding:0 1.2vw;color:var(--mute);font-size:1.15vw;flex:none}
+.dot{width:.85vw;height:.85vw;border-radius:50%;background:#3a3842}.dot:nth-child(1){background:#ff5f57}.dot:nth-child(2){background:#febc2e}.dot:nth-child(3){background:#28c840}
+.term pre{margin:0;padding:1.4vw 1.7vw;font:1.32vw/1.45 var(--mono);white-space:pre-wrap;color:#e9e6dd;overflow:hidden;flex:1}
+:root[data-theme=light] .term pre{color:#1d1b22}
+.pr{color:var(--accent2)}.cmd{color:var(--ink);font-weight:650}
+.cur{display:inline-block;width:.68vw;height:1.45vw;background:var(--ink);vertical-align:-.28vw;animation:blink 1s steps(1) infinite}
+@keyframes blink{50%{opacity:0}}
+.code pre{margin:0;padding:1.4vw 0;font:1.75vw/1.6 var(--mono);overflow:hidden;flex:1;counter-reset:ln}
+.code .ln{display:block;padding:0 1.7vw 0 0;transition:opacity .5s,background .5s;white-space:pre}
+.code .ln::before{counter-increment:ln;content:counter(ln);display:inline-block;width:3.6vw;padding-right:1.2vw;text-align:right;color:var(--mute);opacity:.55}
+.code.focus .ln{opacity:.28}.code.focus .ln.f{opacity:1;background:color-mix(in srgb,var(--accent) 13%,transparent)}
+.img{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:18px;min-height:0}
+.img img{max-width:100%;max-height:100%;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
+.img.cover img{width:100%;height:100%;object-fit:cover;max-width:none;max-height:none;border-radius:0}
+.kb img{animation:kb var(--kb-dur,12s) ease-in-out forwards}
+@keyframes kb{from{transform:scale(1)}to{transform:scale(1.12) translate(-1.5%,-1%)}}
+.stagetitle{font-size:2.6vw;font-weight:750;margin:0 0 1.4vw;letter-spacing:-.01em}
+/* hljs: tokens use theme-neutral colours */
+.hljs-keyword,.hljs-selector-tag,.hljs-built_in{color:#c792ea}.hljs-string,.hljs-attr-value{color:#c3e88d}.hljs-number,.hljs-literal{color:#f78c6c}
+.hljs-comment{color:#7f8495;font-style:italic}.hljs-title,.hljs-title.function_{color:#82aaff}.hljs-attr,.hljs-property{color:#ffcb6b}
+.hljs-type,.hljs-class{color:#ffcb6b}.hljs-meta{color:#89ddff}.hljs-variable,.hljs-params{color:#f07178}
+:root[data-theme=light] .hljs-keyword{color:#7c3aed}:root[data-theme=light] .hljs-string{color:#15803d}:root[data-theme=light] .hljs-title{color:#1d4ed8}
+:root[data-theme=light] .hljs-attr{color:#b45309}:root[data-theme=light] .hljs-number{color:#c2410c}
+</style>
+</head>
+<body>
+<div id="root"></div>
+<script>
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+// tiny inline markup: **bold**, *accent*, `code`
+const md = (s) => esc(s).replace(/\*\*(.+?)\*\*/g, "<b>$1</b>").replace(/\*(.+?)\*/g, "<em>$1</em>").replace(/`(.+?)`/g, '<code style="font-family:var(--mono)">$1</code>');
+let T0 = 0;
+// wait until narration cue n starts (seconds from scene start), or n seconds when {at}
+const untilCue = async (cues, n) => { const c = cues[n]; if (c) await sleep(Math.max(0, T0 + c.start * 1000 - performance.now())); };
+const until = async (sec) => sleep(Math.max(0, T0 + sec * 1000 - performance.now()));
+
+window.__stage = (scene, opts) => {
+  const root = document.getElementById("root");
+  const el = document.createElement("section");
+  el.className = "scene" + (scene.align === "center" ? " center" : "");
+  root.innerHTML = ""; root.appendChild(el);
+  if (scene.type === "card") {
+    let h = "";
+    if (scene.logo) h += `<img class="logo fade" src="${esc(scene.logo)}">`;
+    if (scene.kicker) h += `<div class="kicker fade">${md(scene.kicker)}</div>`;
+    if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}" style="animation-delay:.25s">${md(scene.title)}</h1>`;
+    if (scene.subtitle) h += `<p class="sub fade" style="animation-delay:.7s">${md(scene.subtitle)}</p>`;
+    if (scene.bullets) h += `<ul class="bul">${scene.bullets.map((b) => `<li class="hidden">${md(b)}</li>`).join("")}</ul>`;
+    if (scene.html) h += scene.html;
+    el.innerHTML = h;
+  } else if (scene.type === "terminal") {
+    el.innerHTML = `<div class="win term" style="height:100%"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "zsh")}</div><pre id="tout"></pre></div>`;
+  } else if (scene.type === "code") {
+    const lang = scene.lang && window.hljs?.getLanguage(scene.lang) ? scene.lang : null;
+    const html = window.hljs ? (lang ? hljs.highlight(scene.code, { language: lang }).value : hljs.highlightAuto(scene.code).value) : esc(scene.code);
+    // split highlighted html into lines while keeping spans balanced
+    const lines = [], open = [];
+    let cur = "";
+    for (const part of html.split(/(<span[^>]*>|<\/span>|\n)/)) {
+      if (part === "\n") { cur += "</span>".repeat(open.length); lines.push(cur); cur = open.join(""); }
+      else if (part.startsWith("<span")) { open.push(part); cur += part; }
+      else if (part === "</span>") { open.pop(); cur += part; }
+      else cur += part;
+    }
+    lines.push(cur);
+    while (lines.length && lines[lines.length - 1].replace(/<[^>]+>/g, "").trim() === "") lines.pop();
+    const size = scene.fontSize ? `style="font-size:${scene.fontSize}"` : lines.length > 22 ? `style="font-size:1.1vw"` : "";
+    el.innerHTML = (scene.heading ? `<div class="stagetitle fade">${md(scene.heading)}</div>` : "") +
+      `<div class="win code fade" style="animation-duration:.5s"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "")}</div>
+      <pre ${size}>${lines.map((l) => `<span class="ln">${l || " "}</span>`).join("")}</pre></div>`;
+  } else if (scene.type === "image") {
+    el.innerHTML = (scene.title ? `<div class="stagetitle fade">${md(scene.title)}</div>` : "") +
+      `<div class="img ${scene.fit === "cover" ? "cover" : ""} ${scene.kenburns === false ? "" : "kb"}" style="--kb-dur:${opts.duration + 1}s"><img src="${esc(opts.src)}"></div>`;
+    if (scene.fit === "cover") el.style.padding = "0";
+  }
+};
+
+const parseRange = (r) => String(r).split(",").flatMap((p) => {
+  const [a, b] = p.split("-").map(Number);
+  return Array.from({ length: (b || a) - a + 1 }, (_, i) => a + i);
+});
+
+// Runs the scene's timeline. Resolves when its own animations are done.
+window.__play = async (scene, cues, opts) => {
+  T0 = performance.now();
+  if (scene.type === "card" && scene.bullets) {
+    const lis = [...document.querySelectorAll("ul.bul li")];
+    const byCue = scene.reveal === "narration" || (scene.reveal == null && cues.length >= lis.length + 1 && lis.length > 1);
+    for (let i = 0; i < lis.length; i++) {
+      if (byCue) await untilCue(cues, Math.min(i + (cues.length > lis.length ? 1 : 0), cues.length - 1));
+      else await until(1.1 + i * 0.55);
+      lis[i].classList.add("show");
+    }
+  }
+  if (scene.type === "terminal") await playTerm(scene, cues, opts);
+  if (scene.type === "code" && scene.focus) {
+    const pre = document.querySelector(".code");
+    const lns = [...document.querySelectorAll(".code .ln")];
+    for (const f of scene.focus) {
+      if (f.cue != null) await untilCue(cues, f.cue); else if (f.at != null) await until(f.at);
+      if (!f.lines) { pre.classList.remove("focus"); continue; }
+      const set = new Set(parseRange(f.lines));
+      pre.classList.add("focus");
+      lns.forEach((l, i) => l.classList.toggle("f", set.has(i + 1)));
+      const first = lns[Math.min(...set) - 1];
+      if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+    }
+  }
+};
+
+async function playTerm(scene, cues, opts) {
+  const el = document.getElementById("tout");
+  const prompt = `<span class="pr">${esc(scene.prompt || "~/demo $")}</span> `;
+  let html = "";
+  const render = (tail) => { el.innerHTML = html + tail; el.scrollTop = el.scrollHeight; };
+  const typeDelay = scene.typeDelay || 42;
+  for (const st of opts.steps) {
+    if (st.cue != null) await untilCue(cues, st.cue);
+    if (st.cmd) {
+      let typed = "";
+      for (const ch of st.cmd) {
+        typed += ch;
+        render(prompt + `<span class="cmd">${esc(typed)}</span><span class="cur"></span>`);
+        await sleep(typeDelay * (0.55 + Math.random() * 0.9) + (ch === " " ? 30 : 0));
+      }
+      html += prompt + `<span class="cmd">${esc(st.cmd)}</span>\n`;
+      render('<span class="cur"></span>');
+      await sleep(st.think ?? 450);
+    }
+    const lines = (st.lines || []);
+    const lineDelay = st.lineDelay ?? Math.max(12, Math.min(70, 2400 / Math.max(lines.length, 1)));
+    for (const line of lines) { html += esc(line) + "\n"; render('<span class="cur"></span>'); await sleep(lineDelay); }
+    await sleep(st.pause ?? 600);
+  }
+  render(prompt + '<span class="cur"></span>');
+}
+</script>
+</body>
+</html>
