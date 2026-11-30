@@ -236,6 +236,8 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
     timezoneId: sb.timezone || undefined,
   });
   await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
+  const cookies = [...(sb.cookies || []), ...(scene.cookies || [])].map((c) => ({ ...c, url: c.url ? resolveUrl(c.url) : undefined }));
+  if (cookies.length) await ctx.addCookies(cookies);
   const page = await ctx.newPage();
   const texts = [];
   const tp = scene.theme?.preset ?? sb.theme.preset;

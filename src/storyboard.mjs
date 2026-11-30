@@ -5,6 +5,7 @@ import YAML from "yaml";
 import { splitSentences } from "./timing.mjs";
 import { deepMerge, isObj, loadCustomStyles, resolveStyle, styleDefaults } from "./styles.mjs";
 import { parseLength, VARIANTS } from "./planner.mjs";
+import { normalizeSteps } from "./setup.mjs";
 
 export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
@@ -193,6 +194,10 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     mask: sb.mask || [],
     locale: sb.locale, timezone: sb.timezone,
     server: sb.server ? { ...sb.server, cwd: sb.server.cwd ? resolve(sb.server.cwd) : baseDir } : null,
+    setup: wrapSteps(() => normalizeSteps(sb.setup, "setup", resolve)),
+    teardown: wrapSteps(() => normalizeSteps(sb.teardown, "teardown", resolve)),
+    env: sb.env || {},
+    cookies: sb.cookies || [],
     scenes,
   };
 }
@@ -239,6 +244,10 @@ export function normalizeAction(a, where) {
     // {type: "text"} types into the focused element
   }
   return { ...a, verb };
+}
+
+function wrapSteps(f) {
+  try { return f(); } catch (e) { throw new StoryboardError(e.message); }
 }
 
 function parseLengthSafe(v) {

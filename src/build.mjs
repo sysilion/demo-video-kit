@@ -7,6 +7,7 @@ import { buildCues, chapters as makeChapters, placeCues, timeline, round } from 
 import { estimateActions, plan } from "./planner.mjs";
 import { addShortVariants } from "./shorten.mjs";
 import { pronounce } from "./storyboard.mjs";
+import { runSetup } from "./setup.mjs";
 import { synthAll } from "./tts/index.mjs";
 import { launchBrowser, recordScene } from "./record.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
@@ -40,7 +41,8 @@ function serveStatic(dir) {
   });
 }
 
-async function startServers(sb, log) {
+// setup: steps (services, seeds) + legacy `server:` + static `serve:`; returns URL resolver and closer.
+export async function startServers(sb, log) {
   const closers = [];
   let base = sb.baseUrl;
   if (sb.serve) {
@@ -49,20 +51,17 @@ async function startServers(sb, log) {
     base = base || s.url;
     log(`   serving ${path.relative(process.cwd(), sb.serve) || "."} at ${s.url}`);
   }
-  const app = sb.server;
-  if (app?.command) {
-    const p = spawn("sh", ["-c", app.command], { cwd: app.cwd, stdio: "ignore",
-      env: { ...process.env, ...(app.env || {}) }, detached: true });
-    closers.push(() => { try { process.kill(-p.pid); } catch {} });
-    const ready = app.ready || app.url;
-    for (let i = 0; i < (app.timeout ?? 60) * 4; i++) {
-      try { if ((await fetch(ready)).ok) break; } catch {}
-      await sleep(250);
-    }
-    base = base || app.url;
+  const steps = [...(sb.server?.command ? [{ kind: "start", start: sb.server.command, cwd: sb.server.cwd, env: sb.server.env,
+    wait: sb.server.ready || sb.server.url, timeout: sb.server.timeout, name: "server" }] : []), ...(sb.setup || [])];
+  if (steps.length || sb.teardown?.length) {
+    try {
+      const st = await runSetup(steps, sb.teardown, { cwd: sb.baseDir, env: sb.env, log });
+      closers.push(st.close);
+    } catch (e) { for (const c of closers) await c(); throw e; }
   }
-  const resolveUrl = (u) => String(u).replaceAll("{{base}}", base || "").replace(/^\//, base ? base + "/" : "/");
-  return { resolveUrl, close: () => closers.forEach((c) => c()) };
+  if (sb.server?.url) base = base || sb.server.url;
+  const resolveUrl = (u) => String(u).replaceAll("{{base}}", base || "").replace(/^\/(?!\/)/, base ? base + "/" : "/");
+  return { resolveUrl, base, close: async () => { for (const c of closers.reverse()) await c(); } };
 }
 
 // Terminal steps with `run: true` execute for real (before recording) so the video shows true output.
@@ -363,7 +362,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     return report;
   } finally {
     await browser.close().catch(() => {});
-    srv.close();
+    await srv.close();
   }
 }
 
