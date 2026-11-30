@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
-import { build, outDir, planFit, printPlan, runCheck } from "../src/build.mjs";
+import { build, outDir, planFit, preflight, printPlan, runCheck } from "../src/build.mjs";
 import { parseLength } from "../src/planner.mjs";
 import { PRESETS } from "../src/styles.mjs";
 import { addShortVariants } from "../src/shorten.mjs";
@@ -18,11 +18,13 @@ const USAGE = `dvk — scripted demo videos from a storyboard
 usage:
   dvk init [dir] [--lang ko] [--style clean]   scaffold a storyboard + local demo page
   dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
-            [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check]
+            [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
   dvk plan [storyboard] --duration 30 [--style ..] [--auto-variants ..]   fitted timeline, no rendering
   dvk styles                          list style presets
   dvk preview <scene>[,scene] [storyboard] [--lang ko]   fast half-res render of some scenes
   dvk check [storyboard] [--lang ko] [--no-ocr]          re-run verification on the last build
+  dvk check --dry-run [storyboard]    pre-flight: run browser actions fast, report missing selectors,
+                                      failed navigations and console errors (build runs this first)
   dvk validate [storyboard]           parse + print scene summary, no rendering
   dvk voices [edge|say] [--lang ko]   list TTS voices
   dvk doctor                          check external tools
@@ -79,6 +81,10 @@ async function main() {
       let failed = false;
       const targets = flags.variants ? String(flags.variants).split(",").map((v) => parseLength(v)) : [undefined];
       const summary = [];
+      if (!flags["no-preflight"]) {
+        const pf = await preflight(load(pos[0], langsOf(pos[0])[0]));
+        if (!pf.ok) { console.error("✗ preflight failed; fix the storyboard (or pass --no-preflight)"); process.exit(1); }
+      }
       for (const lang of langsOf(pos[0])) {
         for (const target of targets) {
           const sb = load(pos[0], lang);
@@ -128,6 +134,11 @@ async function main() {
     }
     case "check": {
       const sb = load(pos[0], flags.lang);
+      if (flags["dry-run"]) {
+        const r = await preflight(sb);
+        if (!r.ok) process.exit(1);
+        return;
+      }
       const dir = outDir(sb, { target: sb.length });
       if (!fs.existsSync(path.join(dir, "report.json"))) throw new Error(`no build found in ${dir}; run dvk build first`);
       const r = await runCheck(sb, { dir, ocr: flags["no-ocr"] ? false : undefined });

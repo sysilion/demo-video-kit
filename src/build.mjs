@@ -9,7 +9,7 @@ import { addShortVariants } from "./shorten.mjs";
 import { pronounce } from "./storyboard.mjs";
 import { runSetup } from "./setup.mjs";
 import { synthAll } from "./tts/index.mjs";
-import { launchBrowser, recordScene } from "./record.mjs";
+import { launchBrowser, preflightScene, recordScene } from "./record.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
   renderCaptionPNGs, renderFormat, thumbnail } from "./compose.mjs";
 import { toSRT, toVTT } from "./captions.mjs";
@@ -416,4 +416,31 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
   if (!problems.length) log("  ✓ no forbidden strings, all expected text found");
   printTable(report, log);
   return { ok: !problems.length, problems, ocr: ocrInfo };
+}
+
+// dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
+export async function preflight(sb, { log = console.log, scenes = sb.scenes } = {}) {
+  const browserScenes = scenes.filter((s) => s.type === "browser");
+  if (!browserScenes.length) return { ok: true, problems: [] };
+  const t0 = Date.now();
+  log(`preflight: ${browserScenes.length} browser scene(s), dry run`);
+  const srv = await startServers(sb, log);
+  const browser = await launchBrowser();
+  const problems = [];
+  try {
+    for (const s of browserScenes) {
+      const p = await preflightScene(browser, s, sb, { resolveUrl: srv.resolveUrl, timeout: (sb.check.preflightTimeout ?? 8) * 1000,
+        ignoreConsole: sb.check.ignoreConsole || [] });
+      problems.push(...p);
+      log(`   ${p.length ? "✗" : "✓"} ${s.id}`);
+    }
+  } finally {
+    await browser.close().catch(() => {});
+    await srv.close();
+  }
+  for (const p of problems) {
+    log(`  ✗ ${p.scene}${p.step ? ` step ${p.step} (${p.verb}${p.selector ? ` ${p.selector}` : ""})` : ""}: ${p.kind}: ${p.message}`);
+  }
+  if (!problems.length) log(`  ✓ preflight passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  return { ok: !problems.length, problems };
 }

@@ -5,6 +5,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirp, sleep } from "./util.mjs";
+const realSleep = sleep;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
@@ -88,16 +89,22 @@ function target(page, a, key) {
   return page.locator(sel).first();
 }
 
+// loc: a Playwright locator, or a point {x, y}
 async function moveTo(page, loc, state) {
-  await loc.waitFor({ state: "visible", timeout: 15000 });
-  await loc.scrollIntoViewIfNeeded().catch(() => {});
-  await sleep(120);
-  const b = await loc.boundingBox();
-  if (!b) throw new Error("element has no box");
-  const to = { x: b.x + b.width / 2 + (Math.random() - 0.5) * Math.min(10, b.width / 4), y: b.y + b.height / 2 };
+  let to;
+  if (loc && typeof loc.x === "number") to = loc;
+  else {
+    await loc.waitFor({ state: "visible", timeout: state.dry ? state.timeout ?? 5000 : 15000 });
+    await loc.scrollIntoViewIfNeeded().catch(() => {});
+    if (!state.dry) await sleep(120);
+    const b = await loc.boundingBox();
+    if (!b) throw new Error("element has no box");
+    to = { x: b.x + b.width / 2 + (Math.random() - 0.5) * Math.min(10, b.width / 4), y: b.y + b.height / 2 };
+  }
   const from = state.mouse;
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
-  await glide(page, from, to, Math.min(1100, 350 + dist * 0.45) / (state.cursorSpeed || 1));
+  if (state.dry) await page.mouse.move(to.x, to.y);
+  else await glide(page, from, to, Math.min(1100, 350 + dist * 0.45) / (state.cursorSpeed || 1));
   state.mouse = to;
   return to;
 }
@@ -105,17 +112,32 @@ async function moveTo(page, loc, state) {
 // Runs storyboard actions. `clock()` = seconds since scene start, `cues` = narration windows.
 async function runActions(page, scene, ctx) {
   const { cues, clock, state } = ctx;
+  const dry = !!state.dry;             // preflight: no waiting, no easing, just "does it work?"
+  const sleep = (ms) => (dry ? Promise.resolve() : realSleep(ms));
   const ps = scene.pauseScale ?? 1;   // the length planner may shorten waits
   const zs = scene.zoomStyle || {};
   const waitUntil = async (sec) => { const d = sec - clock(); if (d > 0) await sleep(d * 1000); };
-  for (const a of scene.actions) {
+  const tmo = (v) => (dry ? Math.min(v, state.timeout ?? 8000) : v);
+  for (const [k, a] of scene.actions.entries()) {
+    ctx.step = { index: k, verb: a.verb, action: a };
+    if (a.optional) {
+      const sel = typeof a[a.verb] === "string" ? a[a.verb] : null;
+      if (sel && !(await target(page, a, a.verb).count().catch(() => 0))) continue;
+    }
     if (a.cue != null && a.verb !== "cue") await waitUntil(cues[a.cue]?.start ?? 0);
     if (a.at != null) await waitUntil(a.at);
     const ms = (v, d) => (v == null ? d : v > 50 ? v : v * 1000); // accept seconds or ms
     switch (a.verb) {
-      case "goto": await page.goto(ctx.url(a.goto), { waitUntil: a.waitUntil || "load" }); break;
+      case "goto": {
+        const r = await page.goto(ctx.url(a.goto), { waitUntil: a.waitUntil || "load" });
+        if (r && r.status() >= 400) throw new Error(`navigation to ${a.goto} returned HTTP ${r.status()}`);
+        break;
+      }
       case "click": {
-        const loc = target(page, a, "click");
+        const c = a.click;
+        const loc = c && typeof c === "object" && (typeof c.x === "number" || c.js) ?
+          (c.js ? await page.evaluate(c.js) : c) : target(page, a, "click");
+        if (loc && loc.x == null && typeof loc.waitFor !== "function") throw new Error("click js must return {x, y}");
         const p = await moveTo(page, loc, state);
         await sleep(140);
         await page.mouse.down(); await sleep(90); await page.mouse.up();
@@ -133,6 +155,7 @@ async function runActions(page, scene, ctx) {
           if (a.clear) await loc.fill("");
         }
         const base = a.delay ?? 55;
+        if (dry) { await page.keyboard.type(String(a.type)); if (a.enter || a.submit) await page.keyboard.press("Enter"); break; }
         for (const ch of String(a.type)) {
           await page.keyboard.type(ch);
           // human rhythm: jitter, slower after spaces/punctuation, occasional micro-pause
@@ -151,17 +174,17 @@ async function runActions(page, scene, ctx) {
       case "pause": {
         const v = a[a.verb];
         if (typeof v === "number") await sleep(ms(v, 0) * ps);
-        else if (v && typeof v === "object" && v.text) await page.getByText(v.text).first().waitFor({ timeout: ms(v.timeout, 60000) });
-        else if (v && typeof v === "object" && v.selector) await page.locator(v.selector).first().waitFor({ timeout: ms(v.timeout, 60000) });
-        else if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: 60000 });
+        else if (v && typeof v === "object" && v.text) await page.getByText(v.text).first().waitFor({ timeout: tmo(ms(v.timeout, 60000)) });
+        else if (v && typeof v === "object" && v.selector) await page.locator(v.selector).first().waitFor({ timeout: tmo(ms(v.timeout, 60000)) });
+        else if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: tmo(60000) });
         break;
       }
       case "waitFor": {
         const v = a.waitFor;
-        if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: ms(a.timeout, 60000) });
-        else if (v.text) await page.getByText(v.text).first().waitFor({ timeout: ms(a.timeout ?? v.timeout, 60000) });
-        else if (v.function) await page.waitForFunction(v.function, null, { timeout: ms(a.timeout ?? v.timeout, 60000) });
-        else if (v.selector) await page.locator(v.selector).first().waitFor({ timeout: ms(a.timeout ?? v.timeout, 60000) });
+        if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: tmo(ms(a.timeout, 60000)) });
+        else if (v.text) await page.getByText(v.text).first().waitFor({ timeout: tmo(ms(a.timeout ?? v.timeout, 60000)) });
+        else if (v.function) await page.waitForFunction(v.function, null, { timeout: tmo(ms(a.timeout ?? v.timeout, 60000)) });
+        else if (v.selector) await page.locator(v.selector).first().waitFor({ timeout: tmo(ms(a.timeout ?? v.timeout, 60000)) });
         break;
       }
       case "cue": await waitUntil(cues[a.cue]?.start ?? 0); break;
@@ -182,7 +205,7 @@ async function runActions(page, scene, ctx) {
       }
       case "highlight": {
         const ok = await page.evaluate(([s, o]) => window.__dvk.highlight(s, o), [selOf(a.highlight), { label: a.label, pad: a.pad }]);
-        if (!ok) ctx.warn(`highlight: no element for ${JSON.stringify(a.highlight)}`);
+        if (!ok) ctx.miss(`highlight: no element for ${JSON.stringify(a.highlight)}`);
         await sleep(ms(a.hold, 0) * ps);
         if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
         break;
@@ -190,7 +213,7 @@ async function runActions(page, scene, ctx) {
       case "spotlight": {
         if (a.spotlight === false || a.spotlight === "off") { await page.evaluate(() => window.__dvk.clearMarks()); break; }
         const ok = await page.evaluate(([s, o]) => window.__dvk.spotlight(s, o), [selOf(a.spotlight), { pad: a.pad }]);
-        if (!ok) ctx.warn(`spotlight: no element for ${JSON.stringify(a.spotlight)}`);
+        if (!ok) ctx.miss(`spotlight: no element for ${JSON.stringify(a.spotlight)}`);
         await sleep(ms(a.hold, 0) * ps);
         if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
         break;
@@ -201,7 +224,7 @@ async function runActions(page, scene, ctx) {
         if (z === false || z === "out" || z === 1) { await page.evaluate((o) => window.__dvk.unzoom(o), { ms: zms }); await sleep(zms); break; }
         const tgt = Array.isArray(z) ? z : selOf(typeof z === "object" && !Array.isArray(z) ? z.target ?? z : z);
         const ok = await page.evaluate(([t, o]) => window.__dvk.zoomTo(t, o), [tgt, { scale: a.scale ?? z.scale ?? zs.scale ?? 1.8, ms: zms }]);
-        if (!ok) ctx.warn(`zoom: no element for ${JSON.stringify(z)}`);
+        if (!ok) ctx.miss(`zoom: no element for ${JSON.stringify(z)}`);
         await sleep(zms + 100);
         break;
       }
@@ -287,7 +310,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
 
   let action;
   if (scene.type === "browser") {
-    action = runActions(page, scene, { cues, clock, state, warn, url: resolveUrl, snap: (t) => texts.push(t) });
+    action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t) });
   } else {
     action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
   }
@@ -327,3 +350,68 @@ ${common}`;
   return hljsSrc;
 }
 const round = (x) => Math.round(x * 1000) / 1000;
+
+// Opens a browser scene and applies its CSS/zoom/cookies/mask like a real recording would.
+async function openBrowserScene(browser, scene, sb, resolveUrl, { viewport } = {}) {
+  const W = sb.video.width, H = sb.video.height;
+  const ctx = await browser.newContext({ viewport: viewport || { width: W, height: H }, deviceScaleFactor: 1,
+    colorScheme: sb.theme.preset === "light" ? "light" : "dark",
+    locale: scene.locale || sb.locale || (sb.lang === "ko" ? "ko-KR" : "en-US"), timezoneId: sb.timezone || undefined });
+  await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
+  const cookies = [...(sb.cookies || []), ...(scene.cookies || [])].map((c) => ({ ...c, url: c.url ? resolveUrl(c.url) : undefined }));
+  if (cookies.length) await ctx.addCookies(cookies);
+  const page = await ctx.newPage();
+  const problems = [];
+  const where = (extra) => ({ scene: scene.id, ...extra });
+  page.on("console", (m) => { if (m.type() === "error") problems.push(where({ kind: "console", message: m.text().slice(0, 300) })); });
+  page.on("pageerror", (e) => problems.push(where({ kind: "pageerror", message: e.message.slice(0, 300) })));
+  page.on("requestfailed", (r) => {
+    if (["document", "script", "xhr", "fetch"].includes(r.resourceType()))
+      problems.push(where({ kind: "request", message: `${r.method()} ${r.url()} failed: ${r.failure()?.errorText}` }));
+  });
+  page.on("response", (r) => {
+    if (r.status() >= 400 && ["document", "xhr", "fetch", "script"].includes(r.request().resourceType()))
+      problems.push(where({ kind: "request", message: `${r.request().method()} ${r.url()} → HTTP ${r.status()}` }));
+  });
+  if (scene.url) {
+    const r = await page.goto(resolveUrl(scene.url), { waitUntil: scene.waitUntil || "load" });
+    if (r && r.status() >= 400) problems.push(where({ kind: "navigation", message: `${scene.url} → HTTP ${r.status()}` }));
+  }
+  if (scene.css) await page.addStyleTag({ content: scene.css });
+  if (scene.zoomPage) await page.addStyleTag({ content: `body{zoom:${scene.zoomPage}}` });
+  if (scene.setup) await page.evaluate(scene.setup);
+  const mask = [...(sb.mask || []), ...(scene.mask || [])];
+  if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
+  return { ctx, page, problems };
+}
+
+/**
+ * Pre-flight: run every action of a browser scene headless and fast (no TTS, no capture,
+ * no waits). Returns problems [{scene, step, verb, selector, kind, message}].
+ */
+export async function preflightScene(browser, scene, sb, { resolveUrl, timeout = 8000, ignoreConsole = [] } = {}) {
+  let opened;
+  try { opened = await openBrowserScene(browser, scene, sb, resolveUrl); }
+  catch (e) { return [{ scene: scene.id, kind: "navigation", message: e.message.split("\n")[0] }]; }
+  const { ctx, page, problems } = opened;
+  const state = { mouse: { x: 10, y: 10 }, dry: true, timeout };
+  const actx = { cues: [], clock: () => 1e9, state, warn: () => {}, url: resolveUrl };
+  actx.miss = (m) => problems.push(stepInfo(scene, actx.step, { kind: "selector", message: m }));
+  try {
+    await runActions(page, scene, actx);
+  } catch (e) {
+    problems.push(stepInfo(scene, actx.step, { kind: /Timeout|waiting for/i.test(e.message) ? "selector" : "action",
+      message: e.message.split("\n")[0].replace(/^\w+Error: /, "") }));
+  }
+  await sleep(300); // let late console errors arrive
+  await ctx.close();
+  const ign = ignoreConsole.map((r) => new RegExp(r, "i"));
+  return problems.filter((p) => !(p.kind === "console" && ign.some((r) => r.test(p.message))));
+}
+
+function stepInfo(scene, step, extra) {
+  const a = step?.action || {};
+  const sel = a[a.verb];
+  return { scene: scene.id, step: step ? step.index + 1 : null, verb: step?.verb,
+    selector: typeof sel === "string" ? sel : sel && typeof sel === "object" ? JSON.stringify(sel) : undefined, ...extra };
+}
