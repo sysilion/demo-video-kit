@@ -30,9 +30,9 @@ export function buildTape(scene, steps, { out, dataDir, width = 1920, height = 1
   const v = typeof scene.vhs === "object" ? scene.vhs : {};
   const typing = typingMs ?? v.typingSpeed ?? scene.typeDelay ?? 45;
   const L = [];
-  L.push(`Output ${q(out)}`, `Set Shell "bash"`, `Set FontSize ${fontSize ?? v.fontSize ?? Math.round(height / 36)}`,
+  L.push(`Output ${q(out)}`, `Set Shell "bash"`, `Set FontSize ${fontSize ?? v.fontSize ?? Math.round(Math.min(width, height) / 36)}`,
     `Set Width ${width}`, `Set Height ${height}`, `Set Framerate ${fps}`, `Set Padding ${v.padding ?? 36}`,
-    `Set Margin ${v.margin ?? Math.round(height * 0.065)}`, `Set MarginFill ${q(v.background ?? BG[preset] ?? BG.dark)}`,
+    `Set Margin ${v.margin ?? Math.round(Math.min(width, height) * 0.065)}`, `Set MarginFill ${q(v.background ?? BG[preset] ?? BG.dark)}`,
     `Set BorderRadius 16`, `Set WindowBar Colorful`, `Set Theme ${q(v.theme ?? THEME[preset] ?? THEME.dark)}`,
     `Set TypingSpeed ${typing}ms`, `Set CursorBlink false`);
   if (v.fontFamily) L.push(`Set FontFamily ${q(v.fontFamily)}`);

@@ -148,6 +148,14 @@ export async function renderCaptionPNGs(browser, cues, size, dir, style = {}, { 
       c.textContent = "";
       lines.forEach((l, k) => { if (k) c.appendChild(document.createElement("br")); c.appendChild(document.createTextNode(l)); });
     }, cues[i].lines);
+    // keep-all (Korean) can refuse to wrap: shrink the font until the box fits the allowed width
+    const limit = Math.min(size.w * 0.86, maxWidth ?? Infinity) + 1;
+    await page.evaluate(([limit, base]) => {
+      const c = document.getElementById("c");
+      let fsz = base;
+      c.style.fontSize = fsz + "px";
+      while (c.getBoundingClientRect().width > limit && fsz > base * 0.6) { fsz *= 0.94; c.style.fontSize = fsz + "px"; }
+    }, [limit, fs_]);
     await page.locator("#c").screenshot({ path: f, omitBackground: true });
     const bb = await page.locator("#c").boundingBox();
     out.push({ ...cues[i], png: f, w: Math.round(bb.width), h: Math.round(bb.height) });
