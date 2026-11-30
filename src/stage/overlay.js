@@ -25,6 +25,7 @@
   #dvk-lt b{font-size:34px;font-weight:750;letter-spacing:-.01em}#dvk-lt span{font-size:24px;color:#cfcbd8}
   #dvk-step{position:absolute;top:26px;left:30px;display:none;align-items:center;gap:12px;font-size:22px;font-weight:650;color:#fff;background:rgba(12,12,18,.8);padding:8px 18px 8px 8px;border-radius:999px}
   #dvk-step i{font-style:normal;display:grid;place-items:center;width:34px;height:34px;border-radius:50%;background:var(--dvk-accent,#a78bfa);color:#111;font-weight:800}
+  @media (max-aspect-ratio:1/1){#dvk-step{top:10vh}#dvk-badge{top:10vh;right:15vw}#dvk-lt{bottom:30vh;left:6vw}}
   #dvk-badge{position:absolute;top:26px;right:30px;font-size:20px;font-weight:500;color:#e6e2da;background:rgba(0,0,0,.55);padding:7px 16px;border-radius:999px;display:none}
   `;
   const S = (window.__dvk = { cursor: { x: -200, y: -200 }, zoom: { s: 1, tx: 0, ty: 0 } });
@@ -158,6 +159,26 @@
     const go = () => document.body && fix(document.body);
     go();
     new MutationObserver(go).observe(document.documentElement, { subtree: true, childList: true, characterData: true });
+  };
+  // On-screen text boxes (for short-form safe-zone checks): overlay labels plus stage text,
+  // measured per text line so centred short text isn't reported as full-width.
+  S.boxes = () => {
+    const out = [];
+    const vis = (el) => { const cs = getComputedStyle(el); return cs.display !== "none" && cs.visibility !== "hidden" && parseFloat(cs.opacity) > 0.05; };
+    const add = (kind, el, text) => {
+      for (const r of el.getClientRects()) if (r.width > 2 && r.height > 2)
+        out.push({ kind, text: (text ?? el.textContent ?? "").trim().slice(0, 60), x: r.left, y: r.top, w: r.width, h: r.height });
+    };
+    document.querySelectorAll(".dvk-hl.on").forEach((b) => { add("highlight", b, b.textContent || "highlight"); });
+    for (const id of ["dvk-lt", "dvk-badge", "dvk-step"]) { const el = document.getElementById(id); if (el && vis(el) && (id !== "dvk-lt" || el.classList.contains("on"))) add(id.slice(4), el); }
+    document.querySelectorAll(".scene .kicker, .scene h1, .scene .sub, .scene ul.bul li.show, .scene .stagetitle").forEach((el) => {
+      if (!vis(el)) return;
+      const range = document.createRange();
+      range.selectNodeContents(el);
+      for (const r of range.getClientRects()) if (r.width > 2 && r.height > 2)
+        out.push({ kind: "text", text: el.textContent.trim().slice(0, 60), x: r.left, y: r.top, w: r.width, h: r.height });
+    });
+    return out;
   };
   S.text = () => (document.body?.innerText || "") + "\n" + [...document.querySelectorAll("input,textarea")].map((i) => i.value).join("\n");
   S.theme = (vars) => { for (const [k, v] of Object.entries(vars || {})) document.documentElement.style.setProperty(k, v); };

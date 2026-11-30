@@ -14,6 +14,7 @@ import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, 
   renderCaptionPNGs, renderFormat, thumbnail } from "./compose.mjs";
 import { toSRT, toVTT } from "./captions.mjs";
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
+import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 
 // out/<name>/<lang>[-<style>][-<N>s]/
@@ -65,7 +66,7 @@ export async function startServers(sb, log) {
 }
 
 // Terminal steps with `run: true` execute for real (before recording) so the video shows true output.
-function captureTerminal(scene, sb) {
+export function captureTerminal(scene, sb) {
   const mask = [...(sb.mask || []), ...(scene.mask || [])].map((m) => new RegExp(m, "g"));
   return scene.steps.map((st) => {
     let out = st.output ?? "";
@@ -217,7 +218,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         } else {
           const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
             scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id] });
-          recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat };
+          recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat, boxes: rec.boxes };
           if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
         }
         const r = recs[s.id];
@@ -298,13 +299,29 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     log("5/6 render outputs");
     const mAspect = masterAspect(sb.video);
     const formats = (isPreview ? [mAspect] : sb.outputs.formats).map((f) => (typeof f === "string" ? { aspect: f } : f));
+    const safety = [];
     for (const fmt of formats) {
       const size = isPreview ? { w: base.width, h: base.height } : formatSize(fmt.aspect, sb.video);
       const layout = layoutFor(fmt, size, base);
+      // short-form safe zones: captions are placed clear of them, text boxes are checked
+      const zones = isPreview ? [] : zonesFor(fmt, size, sb.safeZones);
+      const area = captionArea(zones, size);
+      if (area.bottom) layout.captionBottom = Math.max(layout.captionBottom, area.bottom);
       let caps = [];
       if (sb.captions.burn !== false && placed.length) {
         const cols = Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1) * (mAspect === "9x16" ? 1.6 : 1) / (sb.captions.style?.scale ?? 1) ** 0.5);
-        caps = await renderCaptionPNGs(browser, captionCuesFor(placed, Math.max(14, Math.min(cols, 60))), size, path.join(work, `caps-${fmt.aspect}`), sb.captions.style);
+        caps = await renderCaptionPNGs(browser, captionCuesFor(placed, Math.max(14, Math.min(cols, 60))), size, path.join(work, `caps-${fmt.aspect}`), sb.captions.style,
+          { maxWidth: zones.length ? area.maxWidth : undefined });
+      }
+      if (zones.length) {
+        const geom = layoutFor(fmt, size, sb.video).geom;
+        const boxes = scenes.flatMap((s, i) => (recs[s.id].boxes || []).map((b) => ({ ...b, t: round(tl.starts[i] + b.t) })));
+        for (const hit of findIntrusions(boxes, zones, geom, size)) safety.push({ format: fmt.aspect, ...hit });
+        for (const c of caps) {
+          const r = { x: (size.w - c.w) / 2, y: size.h - c.h - layout.captionBottom, w: c.w, h: c.h };
+          const z = zones.find((z) => intersects(r, z));
+          if (z) safety.push({ format: fmt.aspect, kind: "caption", text: c.text.slice(0, 40), t: c.start, platform: z.platform, zone: z.name });
+        }
       }
       const file = fmt.aspect === mAspect ? `${stem}.mp4` : `${stem}-${fmt.aspect}.mp4`;
       await renderFormat({ master, audio, out: file, size, layout, captions: caps, chapterMeta, fast, workDir: work, fps });
@@ -334,7 +351,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       built: new Date().toISOString(), seconds: round((Date.now() - t00) / 1000), preview: isPreview,
       scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
         narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant })),
-      chapters: chs, files: outputs.files,
+      chapters: chs, files: outputs.files, safeZones: safety,
     };
     if (target) {
       const off = (total - target) / target;
@@ -408,6 +425,8 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
   ].filter((e) => !e.scene || texts[e.scene]);
   const missing = findMissing(sources, expected);
   const problems = [
+    ...(report.safeZones || []).map((z) => `SAFE ZONE ${z.format} ${z.platform} "${z.zone}": ${z.kind}${z.text ? ` "${z.text}"` : ""}` +
+      `${z.scene ? ` in scene ${z.scene}` : ""} @${fmtClock(z.t)}`),
     ...forbidden.map((h) => `FORBIDDEN ${h.rule}: "${h.match}" in ${h.where}`),
     ...missing.map((m) => `MISSING expected text "${m.text}"${m.scene ? ` in scene ${m.scene}` : ""}`),
   ];

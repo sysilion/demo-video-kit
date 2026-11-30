@@ -197,6 +197,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     setup: wrapSteps(() => normalizeSteps(sb.setup, "setup", resolve)),
     teardown: wrapSteps(() => normalizeSteps(sb.teardown, "teardown", resolve)),
     env: sb.env || {},
+    safeZones: sb.safeZones || {},
     cookies: sb.cookies || [],
     scenes,
   };

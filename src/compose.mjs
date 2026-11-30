@@ -100,15 +100,17 @@ export function layoutFor(fmt, size, base) {
   const ar = size.w / size.h, B = base.width / base.height;
   const vertical = size.h > size.w;
   if (Math.abs(ar - B) < 0.01) {
-    return { filter: size.w === base.width ? null : `scale=${size.w}:${size.h}:flags=lanczos`, captionBottom: Math.round(size.h * (vertical ? 0.13 : 0.05)) };
+    return { filter: size.w === base.width ? null : `scale=${size.w}:${size.h}:flags=lanczos`, captionBottom: Math.round(size.h * (vertical ? 0.13 : 0.05)),
+      geom: { s: size.w / base.width, ox: 0, oy: 0 } };
   }
   const fit = fmt.fit || "blur";
   if (fit === "crop") {
     const focus = fmt.focus ?? 0.5;
     let cw = base.width, ch = base.height;
     if (ar < B) cw = Math.min(base.width, even(base.height * ar)); else ch = Math.min(base.height, even(base.width / ar));
-    return { filter: `crop=${cw}:${ch}:${Math.round((base.width - cw) * focus)}:${Math.round((base.height - ch) * (fmt.focusY ?? 0.5))},scale=${size.w}:${size.h}:flags=lanczos`,
-      captionBottom: Math.round(size.h * (vertical ? 0.12 : 0.06)) };
+    const cx = Math.round((base.width - cw) * focus), cy = Math.round((base.height - ch) * (fmt.focusY ?? 0.5));
+    return { filter: `crop=${cw}:${ch}:${cx}:${cy},scale=${size.w}:${size.h}:flags=lanczos`,
+      captionBottom: Math.round(size.h * (vertical ? 0.12 : 0.06)), geom: { s: size.w / cw, ox: -cx * size.w / cw, oy: -cy * size.w / cw } };
   }
   // blur: whole frame fitted inside, blurred copy fills the rest; captions go under the video when there is room
   let fw = size.w, fh = even(size.w / B);
@@ -120,18 +122,19 @@ export function layoutFor(fmt, size, base) {
     filter: `split[a][b];[a]scale=${size.w}:${size.h}:force_original_aspect_ratio=increase,crop=${size.w}:${size.h},boxblur=28:2,eq=brightness=-0.12[bg];` +
       `[b]scale=${fw}:${fh}:flags=lanczos[fg];[bg][fg]overlay=${x}:${y}`,
     captionBottom: below > size.h * 0.2 ? Math.max(Math.round(size.h * 0.06), below - Math.round(size.h * 0.16)) : Math.round(size.h * 0.06),
+    geom: { s: fw / base.width, ox: x, oy: y },
   };
 }
 
 // Render caption cues to transparent PNGs with the browser (CJK-safe fonts, real line wrap).
-export async function renderCaptionPNGs(browser, cues, size, dir, style = {}) {
+export async function renderCaptionPNGs(browser, cues, size, dir, style = {}, { maxWidth } = {}) {
   mkdirp(dir);
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
   const fs_ = Math.round(Math.min(size.w, size.h) * (style.scale ?? 1) * (size.w > size.h ? 0.034 : size.w === size.h ? 0.042 : 0.046));
   await page.setContent(`<html><head><style>
     html,body{margin:0;background:transparent}
-    #c{display:inline-block;max-width:${Math.round(size.w * 0.86)}px;padding:${Math.round(fs_ * 0.38)}px ${Math.round(fs_ * 0.8)}px;border-radius:${Math.round(fs_ * 0.4)}px;
+    #c{display:inline-block;max-width:${Math.round(Math.min(size.w * 0.86, maxWidth ?? Infinity))}px;padding:${Math.round(fs_ * 0.38)}px ${Math.round(fs_ * 0.8)}px;border-radius:${Math.round(fs_ * 0.4)}px;
       background:${style.background || "rgba(8,8,12,.78)"};color:${style.color || "#fff"};text-align:center;
       font:${style.weight || 650} ${fs_}px/1.38 ${style.font || `"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",ui-sans-serif,system-ui,-apple-system,sans-serif`};
       word-break:keep-all;letter-spacing:-.005em;text-shadow:0 1px 2px rgba(0,0,0,.5)}
@@ -146,7 +149,8 @@ export async function renderCaptionPNGs(browser, cues, size, dir, style = {}) {
       lines.forEach((l, k) => { if (k) c.appendChild(document.createElement("br")); c.appendChild(document.createTextNode(l)); });
     }, cues[i].lines);
     await page.locator("#c").screenshot({ path: f, omitBackground: true });
-    out.push({ ...cues[i], png: f });
+    const bb = await page.locator("#c").boundingBox();
+    out.push({ ...cues[i], png: f, w: Math.round(bb.width), h: Math.round(bb.height) });
   }
   await ctx.close();
   return out;
