@@ -76,7 +76,8 @@ window.__stage = (scene, opts) => {
   const root = document.getElementById("root");
   const el = document.createElement("section");
   const card = scene.card || {};
-  el.className = "scene" + ((scene.align ?? card.align) === "center" ? " center" : "");
+  // card layout (align) applies to cards only; code/terminal/image keep their own layout
+  el.className = "scene" + (scene.type === "card" && (scene.align ?? card.align) === "center" ? " center" : "");
   if (card.titleScale) document.documentElement.style.setProperty("--title-scale", card.titleScale);
   root.innerHTML = ""; root.appendChild(el);
   if (scene.type === "card") {
