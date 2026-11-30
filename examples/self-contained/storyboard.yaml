@@ -135,6 +135,7 @@ scenes:
     priority: 4
     title: zsh — tasklet
     prompt: "~/tasklet $"
+    vhs: true                 # real terminal via charmbracelet/vhs when installed; HTML terminal otherwise
     steps:
       - cmd: tasklet stats
         exec: { en: node stats.mjs, ko: node stats.mjs --ko }

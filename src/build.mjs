@@ -8,6 +8,7 @@ import { estimateActions, plan } from "./planner.mjs";
 import { addShortVariants } from "./shorten.mjs";
 import { pronounce } from "./storyboard.mjs";
 import { runSetup } from "./setup.mjs";
+import { hasVhs, renderVhs } from "./vhs.mjs";
 import { synthAll } from "./tts/index.mjs";
 import { launchBrowser, preflightScene, recordScene } from "./record.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
@@ -211,7 +212,15 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       const recs = {};
       for (const s of use) {
         const n = narr[s.id];
-        if (s.type === "video") {
+        const useVhs = s.type === "terminal" && (s.vhs ?? (sb.terminal?.engine === "vhs")) && s.vhs !== false;
+        if (useVhs && !hasVhs()) warn(`${s.id}: vhs not installed (brew install vhs); using the HTML terminal`);
+        if (useVhs && hasVhs()) {
+          const tp = s.theme?.preset ?? sb.theme.preset;
+          const r = await renderVhs(s, term[s.id], sbp, { dir: path.join(work, `vhs-${s.id}`), audio: n.audio, cueStarts: n.cues.map((c) => c.start), preset: tp });
+          const duration = round(Math.max(r.duration, n.audio + (s.hold ?? sb.timing.hold)));
+          recs[s.id] = { duration, actionsEnd: round(r.duration), audio: n.audio, clip: r.file,
+            text: (term[s.id] || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n") };
+        } else if (s.type === "video") {
           const clipLen = probeDuration(s.src) - (s.start || 0);
           const duration = round(s.duration === "clip" ? Math.max(clipLen, n.audio) : s.duration ?? Math.max(n.audio + (s.hold ?? sb.timing.hold), 2));
           recs[s.id] = { duration, actionsEnd: 0, audio: n.audio, text: "" };
@@ -259,7 +268,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const segs = await Promise.all(scenes.map(async (s) => {
       const seg = path.join(work, `seg-${s.id}.mp4`);
       const r = recs[s.id];
-      if (s.type === "video") await encodeClip(s, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
+      if (r.clip) await encodeClip({ ...s, src: r.clip, start: 0 }, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
+      else if (s.type === "video") await encodeClip(s, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
       else await encodeFrames(r.concat, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
       return { id: s.id, file: seg, duration: round(r.duration + pads[s.id]) };
     }));
