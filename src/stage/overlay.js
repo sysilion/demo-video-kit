@@ -4,23 +4,25 @@
 (() => {
   if (window.__dvk) return;
   const css = `
+  :root{--E:var(--ease-expo,cubic-bezier(.16,1,.3,1))}
   #dvk-layer{position:fixed;inset:0;pointer-events:none;z-index:2147483647;font-family:var(--dvk-font, "Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",ui-sans-serif,system-ui,-apple-system,sans-serif)}
   #dvk-cursor{position:absolute;left:0;top:0;width:34px;height:34px;transform:translate(-200px,-200px);will-change:transform;
-    filter:drop-shadow(0 2px 4px rgba(0,0,0,.45));transition:opacity .3s}
+    filter:drop-shadow(0 2px 4px rgba(0,0,0,.45));transition:opacity .3s var(--ease-expo,cubic-bezier(.16,1,.3,1))}
   #dvk-cursor svg{transform:scale(var(--dvk-cursor-scale,1));transform-origin:4px 3px}
   #dvk-cursor.press svg{transform:scale(.86);transform-origin:4px 3px}
   .dvk-ripple{position:absolute;width:24px;height:24px;margin:-12px 0 0 -12px;border-radius:50%;border:3px solid var(--dvk-accent,#a78bfa);
-    background:color-mix(in srgb,var(--dvk-accent,#a78bfa) 25%,transparent);animation:dvk-rip .65s ease-out forwards}
+    background:color-mix(in srgb,var(--dvk-accent,#a78bfa) 25%,transparent);animation:dvk-rip .65s var(--ease-expo,cubic-bezier(.16,1,.3,1)) forwards}
   @keyframes dvk-rip{to{transform:scale(3.4);opacity:0}}
   .dvk-hl{position:absolute;border:4px solid var(--dvk-accent,#a78bfa);border-radius:12px;box-shadow:0 0 0 6px color-mix(in srgb,var(--dvk-accent,#a78bfa) 28%,transparent),0 10px 40px rgba(0,0,0,.35);
-    opacity:0;transition:opacity .35s, left .25s, top .25s, width .25s, height .25s}
+    opacity:0;transform:scale(1.06);transition:opacity .4s var(--E), transform .5s var(--ease-spring,cubic-bezier(.34,1.56,.64,1)), left .25s var(--E), top .25s var(--E), width .25s var(--E), height .25s var(--E)}
+  .dvk-hl.on{transform:none}
   .dvk-hl.on{opacity:1}
   .dvk-hl .lbl{position:absolute;left:-4px;top:-50px;white-space:nowrap;background:var(--dvk-accent,#a78bfa);color:#111;font-weight:700;font-size:22px;padding:6px 14px;border-radius:9px}
-  .dvk-spot{position:absolute;border-radius:14px;box-shadow:0 0 0 200vmax rgba(5,5,10,.62);opacity:0;transition:opacity .45s, left .3s, top .3s, width .3s, height .3s}
+  .dvk-spot{position:absolute;border-radius:14px;box-shadow:0 0 0 200vmax rgba(5,5,10,.62);opacity:0;transition:opacity .45s var(--E), left .3s var(--E), top .3s var(--E), width .3s var(--E), height .3s var(--E)}
   .dvk-spot.on{opacity:1}
   #dvk-lt{position:absolute;left:72px;bottom:var(--dvk-lt-bottom,190px);display:flex;flex-direction:column;gap:4px;padding:18px 30px 18px 26px;
     background:rgba(12,12,18,.86);border-left:8px solid var(--dvk-accent,#a78bfa);border-radius:6px 14px 14px 6px;color:#fff;
-    transform:translateX(-120%);opacity:0;transition:transform .55s cubic-bezier(.2,.8,.2,1),opacity .4s;box-shadow:0 12px 40px rgba(0,0,0,.35)}
+    transform:translateX(-120%);opacity:0;transition:transform .7s var(--E),opacity .5s var(--E);box-shadow:0 12px 40px rgba(0,0,0,.35)}
   #dvk-lt.on{transform:none;opacity:1}
   #dvk-lt b{font-size:34px;font-weight:750;letter-spacing:-.01em}#dvk-lt span{font-size:24px;color:#cfcbd8}
   #dvk-step{position:absolute;top:26px;left:30px;display:none;align-items:center;gap:12px;font-size:22px;font-weight:650;color:#fff;background:rgba(12,12,18,.8);padding:8px 18px 8px 8px;border-radius:999px}
@@ -134,14 +136,14 @@
     b.style.transform = prev; void b.offsetWidth;
     // translate() on a CSS-zoomed body is in zoomed units
     const z = parseFloat(getComputedStyle(b).zoom) || 1;
-    b.style.transition = `transform ${ms}ms cubic-bezier(.45,.05,.25,1)`;
+    b.style.transition = `transform ${ms}ms var(--ease-cam, cubic-bezier(.65,0,.35,1))`;
     b.style.transform = `translate(${tx / z}px,${ty / z}px) scale(${s})`;
     S.zoom = { s, tx, ty };
     return true;
   };
   S.unzoom = ({ ms = 800 } = {}) => {
     const b = document.body;
-    b.style.transition = `transform ${ms}ms cubic-bezier(.45,.05,.25,1)`;
+    b.style.transition = `transform ${ms}ms var(--ease-cam, cubic-bezier(.65,0,.35,1))`;
     b.style.transform = "translate(0px,0px) scale(1)";
     S.zoom = { s: 1, tx: 0, ty: 0 };
   };

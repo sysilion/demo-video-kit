@@ -18,13 +18,13 @@ dvk doctor      # needs ffmpeg; tesseract and uv are optional: brew install ffmp
 ## Workflow
 
 1. **Understand the product.** Read its README and landing page, or the app itself. Decide which 3 to 5 things the video should prove. One idea per scene.
-2. **Scaffold.** Run `dvk init <dir> [--lang ko] [--style clean]`, then edit `<dir>/storyboard.yaml`. Use [reference/storyboard-cheatsheet.md](reference/storyboard-cheatsheet.md) for the syntax.
+2. **Scaffold.** Run `dvk init <dir> [--lang ko] [--style clean]`, then edit `<dir>/storyboard.yaml`. Use [reference/storyboard-cheatsheet.md](references/storyboard-cheatsheet.md) for the syntax.
    - Use **real UI** wherever possible: a `browser` scene with `url` and `actions`, `serve: ./site` for local static pages, or `server:` to start the app. Use `terminal` steps that really run, so the output is genuine.
    - Shape: hook or title card, then the core demo scene (`priority: 9`), then 1 to 3 supporting scenes, then an outro card with the URL.
    - Write narration as short spoken sentences, one claim each. Use `cue: n` so on-screen actions happen as the line is spoken.
    - Add `pronounce:` for acronyms, domains and versions (e.g. `SRE: S R E`, `Fly.io: Fly dot I O`).
    - Put real secrets in `mask:` and banned words in `check.forbid`. Product names you expect on screen go in `check.expect`.
-3. **Choose voice, style and length.** See [reference/voices-styles-length.md](reference/voices-styles-length.md).
+3. **Choose voice, style and length.** See [reference/voices-styles-length.md](references/voices-styles-length.md).
    - Korean: `ko: { voice: ko-KR-SunHiNeural }` (female) or `ko-KR-InJoonNeural` (male). English: `en-US-AndrewNeural` or `en-US-AriaNeural`.
    - Style by purpose: SaaS or landing page → `clean`; CLI or developer tool → `dev`; launch or social → `promo`; how-to → `tutorial`; Shorts or Reels → `shorts`.
    - Length: product page 60s, social 30s, teaser 15s. Write `short` and `long` narration variants for the main scenes, or pass `--auto-variants simple|llm`.

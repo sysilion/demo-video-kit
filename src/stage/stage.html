@@ -12,15 +12,14 @@
 :root[data-theme=sunset]{--bg:#1a0f14;--bg2:#2a1720;--ink:#fff4ec;--mute:#d8b7a8;--line:#4a2a33;--accent:#fb923c;--accent2:#facc15}
 *{box-sizing:border-box}
 html,body{margin:0;width:100vw;height:100vh;overflow:hidden;background:var(--bg);color:var(--ink);font-family:var(--font);word-break:keep-all;overflow-wrap:anywhere}
-body{background:radial-gradient(1200px 700px at 85% -10%,color-mix(in srgb,var(--accent) 16%,transparent),transparent 60%),
-  radial-gradient(900px 600px at -10% 110%,color-mix(in srgb,var(--accent2) 10%,transparent),transparent 60%),var(--bg)}
+body{background:var(--bg)}
 .scene{position:absolute;inset:0;padding:6.5vw 8.3vw 11vw;display:flex;flex-direction:column;justify-content:center}
 .kicker{font-size:1.6vw;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:1.6vw;font-weight:650}
 h1{font-size:calc(6.2vw * var(--title-scale,1));line-height:1.05;margin:0 0 1.5vw;font-weight:800;letter-spacing:-.025em}
 h1.md{font-size:calc(4.6vw * var(--title-scale,1))}
 @media (max-aspect-ratio:1/1){h1{font-size:calc(11vw * var(--title-scale,1))}h1.md{font-size:calc(8.5vw * var(--title-scale,1))}
   .sub{font-size:4.6vw}.kicker{font-size:3vw}ul.bul li{font-size:4.2vw}.scene{padding:11vh 15vw 28vh 7vw}.term pre{font-size:2.6vw}.code pre{font-size:2.9vw}.stagetitle{font-size:5vw}}
-h1.kin .w{display:inline-block;opacity:0;transform:translateY(.35em) scale(.92);filter:blur(6px);animation:pop .55s cubic-bezier(.2,1.4,.3,1) forwards}
+h1.kin .w{display:inline-block;opacity:0;transform:translateY(.35em) scale(.92);filter:blur(6px);animation:pop .6s var(--ease-spring,cubic-bezier(.34,1.56,.64,1)) forwards}
 @keyframes pop{to{opacity:1;transform:none;filter:none}}
 .sub{font-size:2.35vw;line-height:1.38;color:var(--mute);margin:0;max-width:80vw}
 .sub b,.sub strong{color:var(--ink)} .sub em{color:var(--accent);font-style:normal}
@@ -29,10 +28,30 @@ ul.bul li{font-size:2.1vw;line-height:1.35;display:flex;gap:1vw;align-items:base
 ul.bul li::before{content:"";flex:none;width:.75vw;height:.75vw;border-radius:50%;background:var(--accent);transform:translateY(-.25vw)}
 .logo{height:5.5vw;margin-bottom:2vw;align-self:flex-start}
 .center{align-items:center;text-align:center}.center .sub{margin:0 auto}.center ul.bul{align-items:center}.center .logo{align-self:center}
-.fade{opacity:0;transform:translateY(18px);animation:in .7s cubic-bezier(.2,.8,.2,1) forwards}
-.hidden{opacity:0;transform:translateY(18px);transition:opacity .6s,transform .6s cubic-bezier(.2,.8,.2,1)}
+/* motion rules (src/motion.mjs): preset easings only, entrances = fade + rise + scale, staggered by --stagger */
+.fade{opacity:0;transform:translateY(var(--enter-rise,28px)) scale(var(--enter-scale,.965));animation:in var(--enter-dur,.9s) var(--ease,cubic-bezier(.16,1,.3,1)) forwards;
+  animation-delay:calc(.12s + var(--i,0) * var(--stagger,.1333s))}
+.hidden{opacity:0;transform:translateY(var(--enter-rise,28px)) scale(var(--enter-scale,.965));
+  transition:opacity var(--enter-dur,.9s) var(--ease,cubic-bezier(.16,1,.3,1)),transform var(--enter-dur,.9s) var(--ease,cubic-bezier(.16,1,.3,1))}
 .hidden.show{opacity:1;transform:none}
 @keyframes in{to{opacity:1;transform:none}}
+/* layered background: drifting gradient, grade, grain, vignette */
+#bg,#grade,#grain,#vig{position:fixed;inset:0;pointer-events:none}
+#bg{inset:-20%;background:radial-gradient(40% 45% at 30% 30%,color-mix(in srgb,var(--accent) 22%,transparent),transparent 70%),
+  radial-gradient(45% 50% at 75% 70%,color-mix(in srgb,var(--accent2) 16%,transparent),transparent 70%);
+  animation:drift calc(24s / max(var(--bg-drift,1),.01)) var(--ease-drift,cubic-bezier(.37,0,.63,1)) infinite alternate}
+@keyframes drift{from{transform:translate(-3%,-2%) rotate(0deg)}to{transform:translate(3%,2.5%) rotate(4deg)}}
+#grade{background:linear-gradient(160deg,color-mix(in srgb,var(--accent) 40%,transparent),transparent 55%,color-mix(in srgb,var(--accent2) 30%,transparent));
+  mix-blend-mode:soft-light;opacity:var(--bg-grade,.12)}
+#grain{inset:-50%;opacity:var(--bg-grain,.05);mix-blend-mode:overlay;animation:grain .5s steps(4) infinite;
+  background-image:url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='240' height='240'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='.9' numOctaves='3' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)'/%3E%3C/svg%3E")}
+@keyframes grain{0%{transform:translate(0,0)}25%{transform:translate(-3%,2%)}50%{transform:translate(2%,-3%)}75%{transform:translate(-2%,-1%)}100%{transform:translate(1%,3%)}}
+#vig{background:radial-gradient(ellipse at center,transparent 55%,rgba(0,0,0,calc(var(--bg-vignette,.3) * 1.6)) 100%)}
+:root[data-theme=light] #vig{background:radial-gradient(ellipse at center,transparent 60%,rgba(40,30,60,calc(var(--bg-vignette,.3) * .6)) 100%)}
+#root{position:fixed;inset:0;z-index:1}
+/* slow push-in on stills */
+.scene.still{animation:push var(--still-dur,10s) var(--ease-drift,cubic-bezier(.37,0,.63,1)) forwards}
+@keyframes push{to{transform:scale(var(--still-zoom,1.04))}}
 /* window chrome shared by terminal and code */
 .win{background:var(--bg2);border:1px solid var(--line);border-radius:18px;overflow:hidden;box-shadow:0 30px 80px rgba(0,0,0,.45);display:flex;flex-direction:column;max-height:100%}
 .win .bar{height:2.7vw;min-height:40px;border-bottom:1px solid var(--line);display:flex;align-items:center;gap:.6vw;padding:0 1.2vw;color:var(--mute);font-size:1.15vw;flex:none}
@@ -43,14 +62,14 @@ ul.bul li::before{content:"";flex:none;width:.75vw;height:.75vw;border-radius:50
 .cur{display:inline-block;width:.68vw;height:1.45vw;background:var(--ink);vertical-align:-.28vw;animation:blink 1s steps(1) infinite}
 @keyframes blink{50%{opacity:0}}
 .code pre{margin:0;padding:1.4vw 0;font:1.75vw/1.6 var(--mono);overflow:hidden;flex:1;counter-reset:ln}
-.code .ln{display:block;padding:0 1.7vw 0 0;transition:opacity .5s,background .5s;white-space:pre}
+.code .ln{display:block;padding:0 1.7vw 0 0;transition:opacity .5s var(--ease-expo,cubic-bezier(.16,1,.3,1)),background .5s var(--ease-expo,cubic-bezier(.16,1,.3,1));white-space:pre}
 .code .ln::before{counter-increment:ln;content:counter(ln);display:inline-block;width:3.6vw;padding-right:1.2vw;text-align:right;color:var(--mute);opacity:.55}
 .code.focus .ln{opacity:.28}.code.focus .ln.f{opacity:1;background:color-mix(in srgb,var(--accent) 13%,transparent)}
 .img{flex:1;display:flex;align-items:center;justify-content:center;overflow:hidden;border-radius:18px;min-height:0}
 .img img{max-width:100%;max-height:100%;border-radius:14px;box-shadow:0 30px 80px rgba(0,0,0,.45)}
 .img.cover img{width:100%;height:100%;object-fit:cover;max-width:none;max-height:none;border-radius:0}
-.kb img{animation:kb var(--kb-dur,12s) ease-in-out forwards}
-@keyframes kb{from{transform:scale(1)}to{transform:scale(1.12) translate(-1.5%,-1%)}}
+.kb img{animation:kb var(--kb-dur,12s) var(--ease-drift,cubic-bezier(.37,0,.63,1)) forwards}
+@keyframes kb{from{transform:scale(1)}to{transform:scale(calc(var(--still-zoom,1.04) + .06)) translate(-1.5%,-1%)}}
 .stagetitle{font-size:2.6vw;font-weight:750;margin:0 0 1.4vw;letter-spacing:-.01em}
 /* hljs: tokens use theme-neutral colours */
 .hljs-keyword,.hljs-selector-tag,.hljs-built_in{color:#c792ea}.hljs-string,.hljs-attr-value{color:#c3e88d}.hljs-number,.hljs-literal{color:#f78c6c}
@@ -61,7 +80,7 @@ ul.bul li::before{content:"";flex:none;width:.75vw;height:.75vw;border-radius:50
 </style>
 </head>
 <body>
-<div id="root"></div>
+<div id="bg"></div><div id="grade"></div><div id="root"></div><div id="grain"></div><div id="vig"></div>
 <script>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -73,6 +92,7 @@ const untilCue = async (cues, n) => { const c = cues[n]; if (c) await sleep(Math
 const until = async (sec) => sleep(Math.max(0, T0 + sec * 1000 - performance.now()));
 
 window.__stage = (scene, opts) => {
+  for (const [k, v] of Object.entries(opts.motionVars || {})) document.documentElement.style.setProperty(k, v);
   const root = document.getElementById("root");
   const el = document.createElement("section");
   const card = scene.card || {};
@@ -81,23 +101,27 @@ window.__stage = (scene, opts) => {
   if (card.titleScale) document.documentElement.style.setProperty("--title-scale", card.titleScale);
   root.innerHTML = ""; root.appendChild(el);
   if (scene.type === "card") {
-    let h = "";
-    if (scene.logo) h += `<img class="logo fade" src="${esc(scene.logo)}">`;
+    let h = "", n = 0;
+    const st = () => ` style="--i:${n++}"`;
+    if (scene.logo) h += `<img class="logo fade"${st()} src="${esc(scene.logo)}">`;
     const kicker = scene.step ? `${opts.stepLabel || "Step"} ${scene.step}${scene.kicker ? " · " + scene.kicker : ""}` : scene.kicker;
-    if (kicker) h += `<div class="kicker fade">${md(kicker)}</div>`;
+    if (kicker) h += `<div class="kicker fade"${st()}>${md(kicker)}</div>`;
     if (scene.title && card.kinetic) {
       // kinetic type: words pop in one after another
       const words = md(scene.title).split(/(\s+|<[^>]+>)/).filter(Boolean);
       let k = 0;
       h += `<h1 class="kin${scene.title.length > 34 ? " md" : ""}">` + words.map((w) => /^\s+$|^</.test(w) ? w :
-        `<span class="w" style="animation-delay:${(0.15 + 0.11 * k++).toFixed(2)}s">${w}</span>`).join("") + `</h1>`;
-    } else if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}" style="animation-delay:.25s">${md(scene.title)}</h1>`;
-    if (scene.subtitle) h += `<p class="sub fade" style="animation-delay:.7s">${md(scene.subtitle)}</p>`;
+        `<span class="w" style="animation-delay:calc(.15s + ${k++} * var(--stagger,.1333s) * 1.5)">${w}</span>`).join("") + `</h1>`;
+      n += 3;
+    } else if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}"${st()}>${md(scene.title)}</h1>`;
+    if (scene.subtitle) h += `<p class="sub fade"${st()}>${md(scene.subtitle)}</p>`;
     if (scene.bullets) h += `<ul class="bul">${scene.bullets.map((b) => `<li class="hidden">${md(b)}</li>`).join("")}</ul>`;
     if (scene.html) h += scene.html;
     el.innerHTML = h;
+    el.classList.add("still");
+    el.style.setProperty("--still-dur", `${(opts.duration || 6) + 2}s`);
   } else if (scene.type === "terminal") {
-    el.innerHTML = `<div class="win term" style="height:100%"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "zsh")}</div><pre id="tout"></pre></div>`;
+    el.innerHTML = `<div class="win term fade" style="height:100%"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "zsh")}</div><pre id="tout"></pre></div>`;
   } else if (scene.type === "code") {
     const lang = scene.lang && window.hljs?.getLanguage(scene.lang) ? scene.lang : null;
     const html = window.hljs ? (lang ? hljs.highlight(scene.code, { language: lang }).value : hljs.highlightAuto(scene.code).value) : esc(scene.code);
@@ -114,11 +138,11 @@ window.__stage = (scene, opts) => {
     while (lines.length && lines[lines.length - 1].replace(/<[^>]+>/g, "").trim() === "") lines.pop();
     const size = scene.fontSize ? `style="font-size:${scene.fontSize}"` : lines.length > 22 ? `style="font-size:1.1vw"` : "";
     el.innerHTML = (scene.heading ? `<div class="stagetitle fade">${md(scene.heading)}</div>` : "") +
-      `<div class="win code fade" style="animation-duration:.5s"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "")}</div>
+      `<div class="win code fade" style="--i:1"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "")}</div>
       <pre ${size}>${lines.map((l) => `<span class="ln">${l || " "}</span>`).join("")}</pre></div>`;
   } else if (scene.type === "image") {
     el.innerHTML = (scene.title ? `<div class="stagetitle fade">${md(scene.title)}</div>` : "") +
-      `<div class="img ${scene.fit === "cover" ? "cover" : ""} ${scene.kenburns === false ? "" : "kb"}" style="--kb-dur:${opts.duration + 1}s"><img src="${esc(opts.src)}"></div>`;
+      `<div class="img fade ${scene.fit === "cover" ? "cover" : ""} ${scene.kenburns === false ? "" : "kb"}" style="--i:1;--kb-dur:${opts.duration + 1}s"><img src="${esc(opts.src)}"></div>`;
     if (scene.fit === "cover") el.style.padding = "0";
   }
 };

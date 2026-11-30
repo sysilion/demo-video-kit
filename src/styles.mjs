@@ -16,6 +16,7 @@ export const PRESETS = {
     zoom: { scale: 1.6, ms: 950 },
     music: { volume: 0.14, ratio: 10 },
     voice: { rate: 1.0, edge: { en: "en-US-AriaNeural", ko: "ko-KR-SunHiNeural" } },
+    motion: { ease: "expo", stagger: 4, background: { drift: 0.8, grade: 0.1, grain: 0.035, vignette: 0.2 }, stillZoom: 1.03 },
     timing: { lead: 0.4, gap: 0.35, hold: 0.7 },
   },
   dev: {
@@ -29,6 +30,7 @@ export const PRESETS = {
     zoom: { scale: 1.9, ms: 700 },
     music: { volume: 0.1, ratio: 14 },
     voice: { rate: 1.05, edge: { en: "en-US-BrianNeural", ko: "ko-KR-InJoonNeural" } },
+    motion: { ease: "quint", stagger: 3, background: { drift: 0.6, grade: 0.14, grain: 0.06, vignette: 0.4 }, stillZoom: 1.03 },
     timing: { lead: 0.3, gap: 0.3, hold: 0.5 },
   },
   promo: {
@@ -41,6 +43,7 @@ export const PRESETS = {
     zoom: { scale: 2.1, ms: 600 },
     music: { volume: 0.26, ratio: 6 },
     voice: { rate: 1.1, edge: { en: "en-US-AndrewNeural", ko: "ko-KR-InJoonNeural" } },
+    motion: { ease: "spring", stagger: 5, enter: { rise: 40, scale: 0.92, duration: 0.75 }, background: { drift: 1.6, grade: 0.22, grain: 0.08, vignette: 0.45 }, stillZoom: 1.07 },
     timing: { lead: 0.2, gap: 0.2, hold: 0.3 },
   },
   tutorial: {
@@ -53,6 +56,7 @@ export const PRESETS = {
     zoom: { scale: 1.6, ms: 1100 },
     music: { volume: 0.08, ratio: 16 },
     voice: { rate: 0.94, edge: { en: "en-US-JennyNeural", ko: "ko-KR-SunHiNeural" } },
+    motion: { ease: "expo", stagger: 6, enter: { rise: 20, scale: 0.98, duration: 1.0 }, background: { drift: 0.5, grade: 0.06, grain: 0.02, vignette: 0.15 }, stillZoom: 1.02 },
     timing: { lead: 0.5, gap: 0.55, hold: 1.1 },
   },
   shorts: {
@@ -67,6 +71,7 @@ export const PRESETS = {
     zoom: { scale: 1.7, ms: 600 },
     music: { volume: 0.22, ratio: 8 },
     voice: { rate: 1.12, edge: { en: "en-US-EmmaNeural", ko: "ko-KR-SunHiNeural" } },
+    motion: { ease: "spring", stagger: 3, enter: { rise: 36, scale: 0.94, duration: 0.7 }, background: { drift: 1.4, grade: 0.18, grain: 0.06, vignette: 0.35 }, stillZoom: 1.06 },
     timing: { lead: 0.15, gap: 0.15, hold: 0.25 },
   },
 };
@@ -110,7 +115,7 @@ export function resolveStyle(spec, custom = {}, seen = []) {
 // Turn a preset into storyboard defaults (top-level fields the storyboard can override).
 export function styleDefaults(st) {
   const out = {};
-  for (const k of ["theme", "transition", "captions", "timing", "video", "outputs", "card", "cursor", "zoom"]) if (st[k]) out[k] = st[k];
+  for (const k of ["theme", "transition", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion"]) if (st[k]) out[k] = st[k];
   if (st.voice) out.voice = st.voice;
   if (st.music) out.musicStyle = st.music;
   return out;

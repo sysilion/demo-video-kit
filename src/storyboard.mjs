@@ -80,7 +80,7 @@ export function rateMul(r) {
   return n > 0 && n <= 3 ? n : 1;
 }
 
-const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom"];
+const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion"];
 
 export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length } = {}) {
   if (!raw || typeof raw !== "object") throw new StoryboardError("storyboard is empty");
@@ -164,7 +164,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
       card: deepMerge(deepMerge(sb.card || {}, sst.card || {}), s.card || {}),
       cursor: deepMerge(deepMerge(sb.cursor || {}, sst.cursor || {}), s.cursor || {}),
       zoomStyle: deepMerge(deepMerge(sb.zoom || {}, sst.zoom || {}), {}),
-      theme: deepMerge(sst.theme || {}, s.theme || {}) };
+      theme: deepMerge(sst.theme || {}, s.theme || {}),
+      motion: deepMerge(deepMerge(sb.motion || {}, sst.motion || {}), s.motion || {}) };
     if (s.zoom !== undefined && s.type !== "browser") scene.zoomStyle = deepMerge(scene.zoomStyle, s.zoom);
     if (sst.transition && s.transition === undefined) s.transition = sst.transition;
     scene.transition = s.transition === undefined ? tr
@@ -184,7 +185,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     style: typeof (style ?? sb0.style) === "string" ? (style ?? sb0.style) : (style ?? sb0.style) ? "custom" : null,
     length: parseLengthSafe(length ?? sb0.length),
     lengthOpts: isObj(sb0.length) ? sb0.length : {},
-    card: sb.card || {}, cursor: sb.cursor || {}, zoom: sb.zoom || {},
+    card: sb.card || {}, cursor: sb.cursor || {}, zoom: sb.zoom || {}, motion: sb.motion || {},
     captions: { burn: true, srt: true, vtt: true, maxChars: lang.startsWith("ko") || lang.startsWith("ja") || lang.startsWith("zh") ? 36 : 44,
       position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}) },
     music: sb.music ? { volume: st.music?.volume ?? 0.18, ratio: st.music?.ratio, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music) } : null,

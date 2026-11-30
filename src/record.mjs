@@ -5,6 +5,7 @@ import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { mkdirp, sleep } from "./util.mjs";
+import { motionVars } from "./motion.mjs";
 const realSleep = sleep;
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
@@ -386,12 +387,14 @@ export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, te
     await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
     if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
     const opts = { duration: audio, steps: termSteps, pauseScale: scene.pauseScale ?? 1, stepLabel: sb.lang.startsWith("ko") ? "단계" : "Step",
-      motion: scene.motion || sb.motion };
+      motionVars: motionVars(scene.motion || sb.motion, sb.video.fps) };
     if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
     if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
     await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
   }
-  await page.evaluate((v) => window.__dvk.theme(v), vars);
+  // easing presets for the overlay too (cursor, highlights, zoom), also on real web pages
+  const mv = motionVars(scene.motion || sb.motion, sb.video.fps);
+  await page.evaluate((v) => window.__dvk.theme(v), { ...vars, "--ease-expo": mv["--ease-expo"], "--ease-spring": mv["--ease-spring"], "--ease-cam": mv["--ease-cam"] });
   const mask = [...(sb.mask || []), ...(scene.mask || [])];
   if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
   await page.evaluate(() => document.fonts?.ready);
