@@ -1,0 +1,55 @@
+# dvk storyboard. Docs: https://github.com/sysilion/demo-video-kit/blob/main/docs/storyboard.md
+title: My Product Demo
+lang: en
+languages: [en, ko]          # narration/text can be {en: ..., ko: ...}; build with --lang ko or --lang all
+
+voice:
+  backend: edge              # edge (free neural, online) | say (macOS, offline) | piper | command
+  en: { voice: en-US-AriaNeural }
+  ko: { voice: ko-KR-SunHiNeural }
+  fallback: say
+
+theme: { preset: dark }      # dark | light | midnight | sunset, plus accent/font overrides
+serve: ./site                # local static site → use {{base}} in URLs (or set baseUrl: https://...)
+transition: { type: fade, duration: 0.5 }
+pronounce: {}                # e.g. { "k8s": "kubernetes", "CLI": "C L I" }
+outputs:
+  formats: [16x9]            # add 9x16 (Shorts/Reels) and 1x1
+check:
+  forbid: []                 # banned words or /regex/; common secrets are always checked
+  expect: []                 # text that must be visible somewhere
+
+scenes:
+  - id: intro
+    type: card
+    kicker: { en: Product demo, ko: 제품 데모 }
+    title: My Product
+    subtitle: { en: One line on **why** it matters., ko: 왜 중요한지 **한 줄**로. }
+    narration:
+      en: Meet My Product. It does one thing, really well.
+      ko: 마이 프로덕트를 소개합니다. 한 가지 일을 정말 잘 해요.
+
+  - id: app
+    type: browser
+    url: "{{base}}/index.html"
+    narration:
+      en: [Type your name, and press the button., The greeting updates instantly.]
+      ko: [이름을 입력하고 버튼을 누르세요., 인사말이 바로 바뀝니다.]
+    actions:
+      - click: "#name"
+      - type: { en: Ada, ko: 에이다 }
+      - click: "#go"
+      - cue: 1
+      - highlight: "#out"
+        label: { en: Result, ko: 결과 }
+      - zoom: "#out"
+        scale: 1.6
+      - pause: 1.5
+      - zoom: out
+
+  - id: outro
+    type: card
+    align: center
+    title: My Product
+    subtitle: example.com
+    narration: { en: Try it today., ko: 지금 사용해 보세요. }

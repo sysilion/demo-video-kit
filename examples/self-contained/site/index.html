@@ -1,0 +1,69 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasklet</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1b1a1f;--mute:#6b6875;--acc:#6d28d9;--ok:#059669;--line:#e5e2ea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Pretendard","Apple SD Gothic Neo",ui-sans-serif,system-ui,-apple-system,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:22px 48px;border-bottom:1px solid var(--line);background:var(--card)}
+header b{font-size:26px;letter-spacing:-.02em}header .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#db2777)}
+header nav{margin-left:auto;display:flex;gap:26px;color:var(--mute)}
+main{max-width:1100px;margin:48px auto;padding:0 32px;display:grid;grid-template-columns:1fr 330px;gap:32px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 30px}
+h1{margin:0 0 6px;font-size:34px;letter-spacing:-.02em}.sub{color:var(--mute);margin:0 0 22px}
+form{display:flex;gap:12px}input{flex:1;font:inherit;padding:14px 16px;border:2px solid var(--line);border-radius:12px;outline:none}
+input:focus{border-color:var(--acc)}button{font:inherit;font-weight:650;border:0;border-radius:12px;padding:0 24px;background:var(--acc);color:#fff;cursor:pointer}
+ul{list-style:none;padding:0;margin:22px 0 0}li{display:flex;align-items:center;gap:14px;padding:14px 4px;border-bottom:1px solid var(--line);transition:background .4s}
+li.new{animation:pop .5s ease}@keyframes pop{from{background:#ede9fe}}
+li .box{width:22px;height:22px;border:2px solid #c9c4d4;border-radius:7px;cursor:pointer;display:grid;place-items:center;flex:none}
+li.done .box{background:var(--ok);border-color:var(--ok)}li.done .box::after{content:"✓";color:#fff;font-size:14px}
+li.done span{color:var(--mute);text-decoration:line-through}
+li .tag{margin-left:auto;font-size:13px;padding:3px 10px;border-radius:99px;background:#f1eefb;color:var(--acc)}
+.stats{align-self:start}.stats h3{margin:0 0 14px}.big{font-size:56px;font-weight:800;letter-spacing:-.03em;line-height:1}
+.bar{height:10px;border-radius:99px;background:#eee;margin:16px 0 8px;overflow:hidden}.bar i{display:block;height:100%;background:var(--ok);transition:width .6s}
+.muted{color:var(--mute);font-size:15px}
+</style>
+</head>
+<body>
+<header><div class="logo"></div><b>Tasklet</b><nav><span>Inbox</span><span>Today</span><span>Settings</span></nav></header>
+<main>
+  <section class="panel">
+    <h1 id="h">Today</h1><p class="sub" id="s">Small tasks, done fast.</p>
+    <form id="f"><input id="q" placeholder="Add a task…" autocomplete="off"><button id="add">Add</button></form>
+    <ul id="list"></ul>
+  </section>
+  <aside class="panel stats" id="stats">
+    <h3 id="st">Progress</h3>
+    <div class="big" id="pct">0%</div>
+    <div class="bar"><i id="barfill" style="width:0"></i></div>
+    <div class="muted" id="cnt"></div>
+  </aside>
+</main>
+<script>
+const ko = navigator.language.startsWith("ko");
+const T = ko ? { h: "오늘", s: "작은 일은 빠르게 끝내요.", q: "할 일 추가…", add: "추가", st: "진행률", cnt: (d, n) => `${n}개 중 ${d}개 완료`,
+  seed: [["디자인 리뷰 회의", "업무"], ["장보기 목록 정리", "개인"], ["릴리스 노트 작성", "업무"]] }
+  : { h: "Today", s: "Small tasks, done fast.", q: "Add a task…", add: "Add", st: "Progress", cnt: (d, n) => `${d} of ${n} done`,
+  seed: [["Design review meeting", "work"], ["Plan the grocery run", "home"], ["Write release notes", "work"]] };
+for (const k of ["h", "s", "st"]) document.getElementById(k).textContent = T[k];
+q.placeholder = T.q; add.textContent = T.add;
+const items = T.seed.map(([t, tag]) => ({ t, tag, done: false }));
+function render(fresh) {
+  list.innerHTML = "";
+  items.forEach((it, i) => {
+    const li = document.createElement("li");
+    li.className = (it.done ? "done " : "") + (i === fresh ? "new" : "");
+    li.innerHTML = `<div class="box"></div><span></span><em class="tag"></em>`;
+    li.querySelector("span").textContent = it.t; li.querySelector(".tag").textContent = it.tag;
+    li.querySelector(".box").onclick = () => { it.done = !it.done; render(); };
+    list.appendChild(li);
+  });
+  const d = items.filter((x) => x.done).length, p = Math.round(100 * d / items.length);
+  pct.textContent = p + "%"; barfill.style.width = p + "%"; cnt.textContent = T.cnt(d, items.length);
+}
+f.onsubmit = (e) => { e.preventDefault(); if (!q.value.trim()) return; items.unshift({ t: q.value.trim(), tag: ko ? "업무" : "work", done: false }); q.value = ""; render(0); };
+render();
+</script>
+</body>
+</html>

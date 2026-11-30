@@ -1,0 +1,209 @@
+# Port of the hand-written log-detective intro (demo/build.mjs + stage.html) to a dvk storyboard.
+# Needs a log-detective checkout and its Python deps:
+#   LOGDET_ROOT=~/src/log-detective dvk build examples/log-detective.yaml
+# Optional: LOGDET_LLM, LOGDET_VECTOR, LOGDET_AUTH_FILE are passed through to the app.
+title: log-detective
+name: log-detective
+lang: en
+languages: [en, ko]
+timezone: Asia/Seoul
+
+voice:
+  backend: edge
+  en: { voice: en-US-AndrewNeural }
+  ko: { voice: ko-KR-InJoonNeural }
+  fallback: say
+
+theme: { preset: dark, accent: "#a78bfa", accent2: "#34d399" }
+transition: { type: fade, duration: 0.45 }
+badge: { en: "recorded locally · real Pinecone + Gemini", ko: "로컬 녹화 · 실제 Pinecone + Gemini" }
+pronounce:
+  Fly.io: Fly dot I O
+  SRE: S R E
+  log-detective: log detective
+  p95: P 95
+
+# The web UI, started before recording and stopped afterwards.
+server:
+  command: python3 -m logdet.cli serve --host 127.0.0.1 --port 8799
+  cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+  url: http://127.0.0.1:8799
+  ready: http://127.0.0.1:8799/api/health
+  env:
+    PYTHONPATH: ${LOGDET_ROOT:-../log-detective}
+    LOGDET_HOME: ${LOGDET_WORK:-/tmp/logdet-demo}/home
+    LOGDET_TZ: Asia/Seoul
+    LOGDET_EMBED: hash
+    LOGDET_DISCOVER: "0"
+    LOGDET_PINECONE_NAMESPACE: demo-video
+
+outputs:
+  formats: [16x9, 9x16]
+  gif: { scene: ui1, duration: 10 }
+check:
+  forbid: ["/pcsk_[A-Za-z0-9_]+/", "/conn_[A-Za-z0-9]{6,}/"]   # Pinecone keys, Sprites connection ids
+  expect: [log-detective]
+mask: ["(/v1/gateway/[a-z_]+/)[A-Za-z0-9_-]+"]
+
+scenes:
+  - id: hook
+    type: card
+    chapter: { en: The problem, ko: 문제 }
+    kicker: "09:04 AM · on-call"
+    title: { en: "Checkout was *slow at 3 AM.* Why?", ko: "새벽 3시, 결제가 *느려졌다.* 왜?" }
+    subtitle:
+      en: The answer is somewhere in **30,000 log lines** across nginx, the app, and Postgres.
+      ko: 답은 nginx, 앱, Postgres에 흩어진 **3만 줄의 로그** 어딘가에 있습니다.
+    html: |
+      <pre class="fade" style="animation-delay:2.2s;font:1.35vw/1.5 var(--mono);color:#77746c;margin-top:2.4vw;max-height:16vw;overflow:hidden;
+        -webkit-mask-image:linear-gradient(#000 40%,transparent)">10.0.58.81 - - [23/Nov/2026:02:59:48 +0900] "GET /api/cart HTTP/1.1" <b style="color:#f87171">503</b> 1004 rt=3.229
+      {"ts":"03:00:01","level":"<b style="color:#f87171">ERROR</b>","msg":"HikariPool-1 - Connection is not available, request timed out after 3000ms."}
+      2026-11-23 03:00:10.491 +09:00 [4105] LOG:  duration: 44451.482 ms  statement: SELECT o.id, o.total, li.sku ...
+      {"ts":"03:00:30","level":"WARN","msg":"HikariPool-1 - pool stats (total=50, active=50, idle=0, waiting=37)"}</pre>
+    narration:
+      en:
+        - It's 9 AM. Checkout was slow at 3 in the morning.
+        - The answer is buried somewhere in 30,000 log lines, across nginx, the app, and Postgres.
+      ko:
+        - 오전 9시. 새벽 3시에 결제가 느려졌습니다.
+        - 답은 nginx, 앱, Postgres에 걸친 3만 줄의 로그 속에 묻혀 있죠.
+
+  - id: title
+    type: card
+    chapter: false
+    kicker: Fly.io Hacksgiving 2026
+    title: 🔎 log-detective
+    subtitle:
+      en: Ask your logs **why things broke**, in plain English or Korean. A personal SRE agent that lives on a *Fly.io Sprite*.
+      ko: 로그에게 **왜 고장 났는지** 물어보세요. 영어로도, 한국어로도. *Fly.io Sprite*에 사는 개인 SRE 에이전트.
+    narration:
+      en: "Meet log-detective: a personal SRE agent that lives on a Fly.io Sprite."
+      ko: "log-detective를 소개합니다. Fly.io Sprite 위에서 동작하는 개인 SRE 에이전트입니다."
+
+  - id: term
+    type: terminal
+    chapter: { en: CLI, ko: CLI }
+    title: log-detective — zsh
+    prompt: "~/log-detective $"
+    steps:
+      - cmd: logdet demo
+        exec: python3 -m logdet.cli demo --out data/sample
+        cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+        env: { PYTHONPATH: "${LOGDET_ROOT:-../log-detective}", LOGDET_HOME: "${LOGDET_WORK:-/tmp/logdet-demo}/home", LOGDET_EMBED: hash, LOGDET_TZ: Asia/Seoul }
+        lineDelay: 70
+        pause: 500
+      - cmd: logdet ask "Why did checkout slow down at 3am yesterday?"
+        exec: python3 -m logdet.cli ask "Why did checkout slow down at 3am yesterday?"
+        cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+        env: { PYTHONPATH: "${LOGDET_ROOT:-../log-detective}", LOGDET_HOME: "${LOGDET_WORK:-/tmp/logdet-demo}/home", LOGDET_EMBED: hash, LOGDET_TZ: Asia/Seoul }
+        cue: 2
+        lineDelay: 45
+    narration:
+      en:
+        - From the command line, ingest your logs.
+        - They're parsed, chunked into two-minute windows, and embedded into Pinecone.
+        - Then ask, in plain English.
+      ko:
+        - 커맨드 라인에서 로그를 수집합니다.
+        - 로그는 파싱되고, 2분 단위로 묶여 Pinecone에 임베딩됩니다.
+        - 그리고 그냥 평소 말로 물어보세요.
+
+  - id: ui1
+    type: browser
+    chapter: { en: Web UI, ko: 웹 UI }
+    url: "{{base}}/"
+    zoomPage: 1.5
+    lowerThird: { title: Web UI, subtitle: "127.0.0.1:8799", hold: 3 }
+    actions:
+      - waitFor: "#health:not(:empty)"
+      - click: "#q"
+      - type: { en: "Why did checkout slow down at 3 AM yesterday?", ko: "어제 새벽 3시에 결제가 왜 느려졌어?" }
+      - click: "#b"
+      - waitFor: ".answer"
+        timeout: 90
+      - waitFor: { function: "(document.querySelector('#ansmeta, .answer + .meta')?.textContent || '').includes('llm:')" }
+        timeout: 90
+      - scroll: { to: ".answer", offset: 140 }
+      - cue: 3
+      - highlight: ".answer"
+        label: { en: Root cause, ko: 근본 원인 }
+      - cue: 5
+      - clear
+      - click: 'a.cite[data-e="E1"]'
+      - spotlight: ".hl, .ev.on, :target"
+      - pause: 2
+    narration:
+      en:
+        - Same question in the web UI.
+        - It compares latency and errors against a baseline,
+        - pulls the matching log chunks from Pinecone, and asks Gemini for a root cause.
+        - { text: "p95 latency jumped about 23 times, with up to 38% server errors.", say: "P 95 latency jumped about 23 times, with up to 38 percent server errors." }
+        - { text: "The trigger: a nightly report job that started at 2:57 and exhausted the shared database connection pool.", say: "The trigger: a nightly report job that started at 2 57, and exhausted the shared database connection pool." }
+        - Every claim cites the exact log lines.
+      ko:
+        - 웹 UI에서도 같은 질문을 해봅니다.
+        - 지연 시간과 에러를 평소 기준과 비교하고,
+        - Pinecone에서 관련 로그 조각을 찾아 Gemini에게 근본 원인을 묻습니다.
+        - { text: "p95 지연이 약 23배 뛰었고, 서버 에러는 최대 38%까지 올랐습니다.", say: "피 95 지연이 약 23배 뛰었고, 서버 에러는 최대 38퍼센트까지 올랐습니다." }
+        - { text: "원인은 2시 57분에 시작된 야간 리포트 작업이 DB 커넥션 풀을 고갈시킨 것.", say: "원인은 2시 57분에 시작된 야간 리포트 작업이 디비 커넥션 풀을 고갈시킨 것." }
+        - 모든 주장에는 정확한 로그 줄이 인용됩니다.
+
+  - id: watch
+    type: browser
+    chapter: { en: Watch mode, ko: 감시 모드 }
+    url: "{{base}}/"
+    zoomPage: 1.5
+    actions:
+      - waitFor: "#alerts .al"
+        timeout: 30
+      - scroll: { to: "#alerts", offset: 40 }
+      - highlight: "#alerts .al"
+      - cue: 1
+      - click: "#alerts .al button.more"
+    narration:
+      en:
+        - It also watches your logs on its own.
+        - { text: "Replaying the sample night, the watcher flagged the incident at 3:01, and called Gemini once for a cited summary.", say: "Replaying the sample night, the watcher flagged the incident at three oh one, and called Gemini once for a cited summary." }
+        - Alerts go to Slack or Discord, deduplicated per incident.
+      ko:
+        - 스스로 로그를 감시하기도 합니다.
+        - 샘플 밤을 재생하면, 감시기가 3시 1분에 장애를 잡아내고, Gemini를 한 번 호출해 인용이 달린 요약을 만듭니다.
+        - 알림은 Slack이나 Discord로, 장애마다 한 번씩만 갑니다.
+
+  - id: arch
+    type: card
+    chapter: { en: Architecture, ko: 아키텍처 }
+    kicker: { en: Under the hood, ko: 내부 구조 }
+    bullets:
+      en:
+        - "**Fly.io Sprite**: parse nginx / JSON / text logs into SQLite (raw logs stay here)"
+        - "Baseline stats: p95, 5xx rate, new error signatures, change events"
+        - "*Pinecone*: time-filtered vector search over log chunks"
+        - "*Gemini*: free-tier Flash-Lite writes the cited root-cause hypothesis"
+        - "Both via Sprites connectors: **no API keys on the box**"
+      ko:
+        - "**Fly.io Sprite**: nginx / JSON / 텍스트 로그를 SQLite로 파싱 (원본 로그는 여기 그대로)"
+        - "기준 통계: p95, 5xx 비율, 새 에러 시그니처, 변경 이벤트"
+        - "*Pinecone*: 시간 필터가 걸린 로그 조각 벡터 검색"
+        - "*Gemini*: 무료 Flash-Lite가 인용이 달린 근본 원인 가설 작성"
+        - "둘 다 Sprites 커넥터로 연결: **서버에 API 키 없음**"
+    narration:
+      en:
+        - Under the hood, raw logs stay on the Sprite.
+        - Pinecone handles time-filtered vector search, and Gemini writes the hypothesis.
+        - Both are reached through Sprites connectors, so no API keys live on the box.
+      ko:
+        - 내부적으로, 원본 로그는 Sprite 안에 그대로 남습니다.
+        - Pinecone이 시간 필터 벡터 검색을, Gemini가 가설 작성을 맡습니다.
+        - 둘 다 Sprites 커넥터로 연결되어, 서버에는 API 키가 없습니다.
+
+  - id: outro
+    type: card
+    align: center
+    chapter: false
+    kicker: Open source · MIT
+    title: 🔎 log-detective
+    subtitle: "`github.com/sysilion/log-detective` · #Hacksgiving @flydotio"
+    narration:
+      en: [{ text: "log-detective. Built for Fly.io Hacksgiving.", say: "log detective. Built for Fly dot I O Hacksgiving." }, The code is on GitHub.]
+      ko: [log-detective. Fly.io 핵스기빙을 위해 만들었습니다., 코드는 GitHub에 있습니다.]

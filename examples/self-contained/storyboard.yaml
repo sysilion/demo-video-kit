@@ -1,0 +1,130 @@
+# Self-contained example: a local static page (no network except edge-tts).
+#   dvk build examples/self-contained/storyboard.yaml --lang all
+title: Tasklet in 60 seconds
+name: tasklet
+lang: en
+languages: [en, ko]
+
+voice:
+  backend: edge            # edge | say | piper | command
+  en: { voice: en-US-AndrewNeural, rate: "+4%" }
+  ko: { voice: ko-KR-SunHiNeural, rate: "+6%" }
+  fallback: say            # offline fallback (macOS)
+
+theme: { preset: dark, accent: "#a78bfa" }
+serve: ./site              # served locally; use {{base}} in URLs
+transition: { type: fade, duration: 0.5 }
+pronounce:
+  CLI: C L I
+  CRDT: C R D T
+outputs:
+  formats: [16x9, 9x16, 1x1]
+  gif: { scene: app, duration: 8 }
+check:
+  forbid: ["lorem ipsum", "/hunter2/i"]
+  expect: [Tasklet]
+
+scenes:
+  - id: intro
+    type: card
+    chapter: { en: Intro, ko: 소개 }
+    kicker: { en: Demo · 60 seconds, ko: 데모 · 60초 }
+    title: Tasklet
+    subtitle:
+      en: A to-do list that stays out of your way. **Fast**, *offline-first*, and tiny.
+      ko: 방해하지 않는 할 일 목록. **빠르고**, *오프라인 우선*이며, 가볍습니다.
+    narration:
+      en: Meet Tasklet. A to-do list that stays out of your way.
+      ko: 태스클릿을 소개합니다. 방해하지 않는 할 일 목록이에요.
+    pronounce: { Tasklet: Tasklet }
+
+  - id: app
+    type: browser
+    chapter: { en: Add a task, ko: 할 일 추가 }
+    url: "{{base}}/index.html"
+    zoomPage: 1.45            # the page is designed small; enlarge it for 1080p
+    lowerThird: { title: Tasklet, subtitle: { en: "localhost · live recording", ko: "로컬 · 실제 화면 녹화" }, at: 0.4, hold: 3.5 }
+    expect: [Tasklet]
+    narration:
+      en:
+        - Type a task, and press add.
+        - It lands at the top of your list, instantly.
+        - Tick a box, and the progress panel keeps score. Two of four, done.
+      ko:
+        - 할 일을 입력하고 추가를 누르세요.
+        - 목록 맨 위에 바로 추가됩니다.
+        - 체크하면 오른쪽 진행률이 바로 바뀌어요. 네 개 중 두 개 완료.
+    actions:
+      - click: "#q"
+      - type: { en: Ship the demo video, ko: 데모 영상 공개하기 }
+      - click: "#add"
+      - cue: 1
+      - highlight: "#list li:first-child"
+        label: { en: New, ko: 새 항목 }
+      - pause: 1.2
+      - cue: 2
+      - clear
+      - click: "#list li:nth-child(2) .box"
+      - pause: 0.4
+      - click: "#list li:nth-child(3) .box"
+      - zoom: "#stats"
+        scale: 1.7
+      - pause: 1.6
+      - zoom: out
+
+  - id: arch
+    type: image
+    chapter: { en: How it works, ko: 동작 방식 }
+    src: ./diagram.svg
+    title: { en: How sync works, ko: 동기화 방식 }
+    narration:
+      en: Everything is stored locally first, then synced to your other devices.
+      ko: 모든 데이터는 먼저 기기에 저장되고, 이후 다른 기기와 동기화됩니다.
+
+  - id: code
+    type: code
+    title: tasklet.config.js
+    lang: javascript
+    code: |
+      // tasklet.config.js
+      export default {
+        storage: "local",        // never leaves the device
+        sync: { peers: ["laptop", "phone"] },
+        reminders: true,
+        theme: "auto",
+      };
+    focus:
+      - { lines: "3", cue: 0 }
+      - { lines: "4", cue: 1 }
+    narration:
+      en:
+        - Configuration is one small file. Storage stays local.
+        - Add peers to sync between your devices.
+      ko:
+        - 설정은 작은 파일 하나예요. 저장소는 기기 안에 둡니다.
+        - 피어를 추가하면 기기끼리 동기화돼요.
+
+  - id: cli
+    type: terminal
+    title: zsh — tasklet
+    prompt: "~/tasklet $"
+    steps:
+      - cmd: tasklet stats
+        exec: { en: node stats.mjs, ko: node stats.mjs --ko }
+    narration:
+      en: There's a CLI too, for your weekly numbers.
+      ko: 주간 통계를 보는 CLI도 있습니다.
+
+  - id: outro
+    type: card
+    align: center
+    chapter: false
+    title: Tasklet
+    subtitle: { en: "Free and open source · tasklet.example", ko: "무료 오픈소스 · tasklet.example" }
+    bullets:
+      en: [Offline-first, Syncs across devices, Tiny CLI]
+      ko: [오프라인 우선, 기기 간 동기화, 작은 CLI]
+    reveal: timed
+    narration:
+      en: Tasklet. Free, and open source. Try it today.
+      ko: 태스클릿. 무료 오픈소스입니다. 지금 사용해 보세요.
