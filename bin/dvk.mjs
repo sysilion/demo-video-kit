@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
-import { build, outDir, planFit, preflight, printPlan, runCheck } from "../src/build.mjs";
+import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, startServers } from "../src/build.mjs";
+import { review } from "../src/review.mjs";
 import { parseLength } from "../src/planner.mjs";
 import { PRESETS } from "../src/styles.mjs";
 import { addShortVariants } from "../src/shorten.mjs";
@@ -19,6 +20,8 @@ usage:
   dvk init [dir] [--lang ko] [--style clean]   scaffold a storyboard + local demo page
   dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
             [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
+  dvk review [storyboard] [--style ..] [--duration ..] [--only a,b]   contact sheet of key frames + cuts
+                                      with safe zones, in seconds, before the full render
   dvk plan [storyboard] --duration 30 [--style ..] [--auto-variants ..]   fitted timeline, no rendering
   dvk styles                          list style presets
   dvk preview <scene>[,scene] [storyboard] [--lang ko]   fast half-res render of some scenes
@@ -118,6 +121,16 @@ async function main() {
       console.log(`${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}] voice ${sb.voice.voice}`);
       printPlan(p);
       if (!p.within) process.exit(1);
+      return;
+    }
+    case "review": {
+      let sb = load(pos[0], flags.lang);
+      let scenes = sb.scenes;
+      if (flags.only) scenes = scenes.filter((s) => flags.only.split(",").includes(s.id));
+      if (sb.length) { const p = await planFit(sb, scenes, sb.length); ({ scenes, sb } = applyPlan(sb, scenes, p)); }
+      const dir = path.join(outDir(sb, { target: sb.length }), "review");
+      const r = await review(sb, { scenes, dir, startServers, captureTerminal });
+      if (r.problems.length) process.exit(1);
       return;
     }
     case "styles": {

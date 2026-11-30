@@ -110,7 +110,7 @@ async function moveTo(page, loc, state) {
 }
 
 // Runs storyboard actions. `clock()` = seconds since scene start, `cues` = narration windows.
-async function runActions(page, scene, ctx) {
+export async function runActions(page, scene, ctx) {
   const { cues, clock, state } = ctx;
   const dry = !!state.dry;             // preflight: no waiting, no easing, just "does it work?"
   const sleep = (ms) => (dry ? Promise.resolve() : realSleep(ms));
@@ -252,42 +252,11 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   const W = sb.video.width, H = sb.video.height;
   mkdirp(dir);
   fs.rmSync(dir, { recursive: true, force: true }); mkdirp(dir);
-  const ctx = await browser.newContext({
-    viewport: { width: W, height: H }, deviceScaleFactor: 1,
-    colorScheme: sb.theme.preset === "light" ? "light" : "dark",
-    locale: scene.locale || sb.locale || (sb.lang === "ko" ? "ko-KR" : "en-US"),
-    timezoneId: sb.timezone || undefined,
-  });
-  await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
-  const cookies = [...(sb.cookies || []), ...(scene.cookies || [])].map((c) => ({ ...c, url: c.url ? resolveUrl(c.url) : undefined }));
-  if (cookies.length) await ctx.addCookies(cookies);
-  const page = await ctx.newPage();
+  const set = await setupScene(browser, scene, sb, { resolveUrl, audio, termSteps });
+  const { ctx, page } = set;
+  scene = set.scene;
   const texts = [];
-  const tp = scene.theme?.preset ?? sb.theme.preset;
-  const preset = THEMES.includes(tp) ? tp : "dark";
-  const vars = { "--dvk-accent": DEFAULT_ACCENT[preset], ...themeVars(sb.theme), ...themeVars(scene.theme || {}) };
   const state = { mouse: { x: W * 0.62, y: H * 0.7 }, cursorSpeed: scene.cursor?.speed ?? 1 };
-  if (scene.cursor?.size) vars["--dvk-cursor-scale"] = String(scene.cursor.size);
-
-  // 1) set the scene up off-camera
-  if (scene.type === "browser") {
-    if (scene.url) await page.goto(resolveUrl(scene.url), { waitUntil: scene.waitUntil || "load" });
-    if (scene.css) await page.addStyleTag({ content: scene.css });
-    if (scene.zoomPage) await page.addStyleTag({ content: `body{zoom:${scene.zoomPage}}` });
-    if (scene.setup) await page.evaluate(scene.setup);
-  } else {
-    await page.goto(pathToFileURL(path.join(HERE, "stage", "stage.html")).href);
-    await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
-    if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
-    const opts = { duration: audio, steps: termSteps, pauseScale: scene.pauseScale ?? 1, stepLabel: sb.lang.startsWith("ko") ? "단계" : "Step" };
-    if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
-    if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
-    await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
-  }
-  await page.evaluate((v) => window.__dvk.theme(v), vars);
-  const mask = [...(sb.mask || []), ...(scene.mask || [])];
-  if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
-  await page.evaluate(() => document.fonts?.ready);
   await sleep(250);
 
   // 2) roll camera
@@ -308,6 +277,17 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
     await page.evaluate(() => window.__dvk.lowerThird(""));
   })() : Promise.resolve();
 
+  // sample on-screen text boxes for the safe-zone check
+  const boxes = [];
+  let sampling = true;
+  const sampler = (async () => {
+    while (sampling) {
+      const t = clock();
+      const bs = await page.evaluate(() => window.__dvk.boxes()).catch(() => []);
+      for (const b of bs) boxes.push({ ...b, t: round(t), scene: scene.id });
+      await sleep(400);
+    }
+  })();
   let action;
   if (scene.type === "browser") {
     action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t) });
@@ -323,12 +303,14 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   if (rest > 0) await sleep(rest * 1000);
   await lowerThird.catch(() => {});
   texts.push(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
+  sampling = false;
+  await sampler;
   const t1 = Date.now() / 1000;
   await cap.stop();
   await ctx.close();
   const concat = path.join(dir, "frames.ffconcat");
   fs.writeFileSync(concat, framesToConcat(cap.frames, t0, t1));
-  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n") };
+  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes) };
 }
 
 let hljsSrc;
@@ -350,39 +332,70 @@ ${common}`;
   return hljsSrc;
 }
 const round = (x) => Math.round(x * 1000) / 1000;
+// keep one sample per (kind, text, ~position)
+function dedupeBoxes(boxes) {
+  const m = new Map();
+  for (const b of boxes) {
+    const k = `${b.kind}|${b.text}|${Math.round(b.x / 20)}|${Math.round(b.y / 20)}|${Math.round(b.w / 20)}`;
+    if (!m.has(k)) m.set(k, b);
+  }
+  return [...m.values()];
+}
 
-// Opens a browser scene and applies its CSS/zoom/cookies/mask like a real recording would.
-async function openBrowserScene(browser, scene, sb, resolveUrl, { viewport } = {}) {
+// Opens a scene off-camera: a browser page (cookies, CSS, zoom, setup JS, mask) or the built-in
+// stage (cards, terminal, code, image). With `watch`, collects console errors and failed requests.
+export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, termSteps, viewport, watch = false, still = false } = {}) {
   const W = sb.video.width, H = sb.video.height;
   const ctx = await browser.newContext({ viewport: viewport || { width: W, height: H }, deviceScaleFactor: 1,
     colorScheme: sb.theme.preset === "light" ? "light" : "dark",
     locale: scene.locale || sb.locale || (sb.lang === "ko" ? "ko-KR" : "en-US"), timezoneId: sb.timezone || undefined });
   await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
+  // review stills: finish every animation/transition instantly
+  if (still) await ctx.addInitScript({ content: `addEventListener("DOMContentLoaded",()=>{const s=document.createElement("style");s.textContent="*,*::before,*::after{animation-duration:1ms!important;animation-delay:0s!important;transition-duration:1ms!important;transition-delay:0s!important}";document.documentElement.appendChild(s)})` });
   const cookies = [...(sb.cookies || []), ...(scene.cookies || [])].map((c) => ({ ...c, url: c.url ? resolveUrl(c.url) : undefined }));
   if (cookies.length) await ctx.addCookies(cookies);
   const page = await ctx.newPage();
   const problems = [];
   const where = (extra) => ({ scene: scene.id, ...extra });
-  page.on("console", (m) => { if (m.type() === "error") problems.push(where({ kind: "console", message: m.text().slice(0, 300) })); });
-  page.on("pageerror", (e) => problems.push(where({ kind: "pageerror", message: e.message.slice(0, 300) })));
-  page.on("requestfailed", (r) => {
-    if (["document", "script", "xhr", "fetch"].includes(r.resourceType()))
-      problems.push(where({ kind: "request", message: `${r.method()} ${r.url()} failed: ${r.failure()?.errorText}` }));
-  });
-  page.on("response", (r) => {
-    if (r.status() >= 400 && ["document", "xhr", "fetch", "script"].includes(r.request().resourceType()))
-      problems.push(where({ kind: "request", message: `${r.request().method()} ${r.url()} → HTTP ${r.status()}` }));
-  });
-  if (scene.url) {
-    const r = await page.goto(resolveUrl(scene.url), { waitUntil: scene.waitUntil || "load" });
-    if (r && r.status() >= 400) problems.push(where({ kind: "navigation", message: `${scene.url} → HTTP ${r.status()}` }));
+  if (watch) {
+    page.on("console", (m) => { if (m.type() === "error") problems.push(where({ kind: "console", message: m.text().slice(0, 300) })); });
+    page.on("pageerror", (e) => problems.push(where({ kind: "pageerror", message: e.message.slice(0, 300) })));
+    page.on("requestfailed", (r) => {
+      if (["document", "script", "xhr", "fetch"].includes(r.resourceType()))
+        problems.push(where({ kind: "request", message: `${r.method()} ${r.url()} failed: ${r.failure()?.errorText}` }));
+    });
+    page.on("response", (r) => {
+      if (r.status() >= 400 && ["document", "xhr", "fetch", "script"].includes(r.request().resourceType()))
+        problems.push(where({ kind: "request", message: `${r.request().method()} ${r.url()} → HTTP ${r.status()}` }));
+    });
   }
-  if (scene.css) await page.addStyleTag({ content: scene.css });
-  if (scene.zoomPage) await page.addStyleTag({ content: `body{zoom:${scene.zoomPage}}` });
-  if (scene.setup) await page.evaluate(scene.setup);
+  const tp = scene.theme?.preset ?? sb.theme.preset;
+  const preset = THEMES.includes(tp) ? tp : "dark";
+  const vars = { "--dvk-accent": DEFAULT_ACCENT[preset], ...themeVars(sb.theme), ...themeVars(scene.theme || {}) };
+  if (scene.cursor?.size) vars["--dvk-cursor-scale"] = String(scene.cursor.size);
+  if (scene.type === "browser") {
+    if (scene.url) {
+      const r = await page.goto(resolveUrl(scene.url), { waitUntil: scene.waitUntil || "load" });
+      if (r && r.status() >= 400) problems.push(where({ kind: "navigation", message: `${scene.url} → HTTP ${r.status()}` }));
+    }
+    if (scene.css) await page.addStyleTag({ content: scene.css });
+    if (scene.zoomPage) await page.addStyleTag({ content: `body{zoom:${scene.zoomPage}}` });
+    if (scene.setup) await page.evaluate(scene.setup);
+  } else {
+    await page.goto(pathToFileURL(path.join(HERE, "stage", "stage.html")).href);
+    await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
+    if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
+    const opts = { duration: audio, steps: termSteps, pauseScale: scene.pauseScale ?? 1, stepLabel: sb.lang.startsWith("ko") ? "단계" : "Step",
+      motion: scene.motion || sb.motion };
+    if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
+    if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
+    await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
+  }
+  await page.evaluate((v) => window.__dvk.theme(v), vars);
   const mask = [...(sb.mask || []), ...(scene.mask || [])];
   if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
-  return { ctx, page, problems };
+  await page.evaluate(() => document.fonts?.ready);
+  return { ctx, page, problems, scene };
 }
 
 /**
@@ -391,7 +404,7 @@ async function openBrowserScene(browser, scene, sb, resolveUrl, { viewport } = {
  */
 export async function preflightScene(browser, scene, sb, { resolveUrl, timeout = 8000, ignoreConsole = [] } = {}) {
   let opened;
-  try { opened = await openBrowserScene(browser, scene, sb, resolveUrl); }
+  try { opened = await setupScene(browser, scene, sb, { resolveUrl, watch: true }); }
   catch (e) { return [{ scene: scene.id, kind: "navigation", message: e.message.split("\n")[0] }]; }
   const { ctx, page, problems } = opened;
   const state = { mouse: { x: 10, y: 10 }, dry: true, timeout };
