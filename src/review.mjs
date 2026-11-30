@@ -35,6 +35,11 @@ export async function estimateTimeline(sb, scenes, { tts = true } = {}) {
   return { scenes: out, total: tl.total };
 }
 
+// key frames show the scene's first keyword pop-up, if any
+const showPop = (page, scene) => scene.pops?.length
+  ? page.evaluate(([p, st]) => window.__dvk.pop({ ...p, hold: 3600 }, st), [scene.pops[0], scene.popStyle || {}]).then(() => sleep(120)).catch(() => {})
+  : Promise.resolve();
+
 // Which action is the key frame: the one marked `key: true`, else ~60% through, skipping trailing resets.
 export function keyActionIndex(actions = []) {
   const marked = actions.findIndex((a) => a.key);
@@ -72,6 +77,7 @@ async function stillsFor(browser, scene, sb, { resolveUrl, termSteps, dir, probl
       await page.evaluate(([s, o]) => window.__play(s, s.lines?.map(() => ({ start: 0 })) || [], o),
         [{ ...scene, typeDelay: 0.01 }, { steps: (termSteps || []).map((st) => ({ ...st, lineDelay: 0, pause: 0, think: 0 })), pauseScale: 0 }]);
       await sleep(250);
+      await showPop(page, scene);
       await shot(page, "key");
       await shot(page, "out");
     } else {
@@ -84,6 +90,7 @@ async function stillsFor(browser, scene, sb, { resolveUrl, termSteps, dir, probl
       try {
         await runActions(page, { ...scene, actions: acts.slice(0, k + 1) }, actx);
         await sleep(250);
+        await showPop(page, scene);
         await shot(page, "key");
         await runActions(page, { ...scene, actions: acts.slice(k + 1) }, actx);
         await sleep(250);

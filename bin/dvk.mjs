@@ -134,7 +134,7 @@ async function main() {
       return;
     }
     case "styles": {
-      for (const [k, v] of Object.entries(PRESETS)) console.log(`${k.padEnd(9)} ${v.description}`);
+      for (const [k, v] of Object.entries(PRESETS)) console.log(`${k.padEnd(17)} ${v.description}`);
       return;
     }
     case "preview": {

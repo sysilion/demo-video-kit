@@ -83,6 +83,14 @@ With [vhs](https://github.com/charmbracelet/vhs) installed (`brew install vhs`),
 | `promo` | bold colors, kinetic titles, fast slide cuts, louder music |
 | `tutorial` | slower narration, numbered steps, captions that stay on screen |
 | `shorts` | vertical-first 1080×1920 recording, big captions, quick pacing |
+| `dev-explainer-kr` | fast, funny Korean dev explainer: flat canvas, bouncing keyword pop-ups, highlighter on code, step-by-step diagrams, punchlines, synthesized SFX |
+| `whiteboard` | hand-drawn concept explainer: marker colors, strokes that draw themselves in |
+| `keynote` | minimal: large type, slow fades, centered product shots (dark or light) |
+| `news-brief` | changelogs and release notes: headline bar, ticker, quick factual pacing |
+| `retro-terminal` | CRT green phosphor, scanlines, typewriter titles |
+| `meme-shorts` | vertical meme cut: top bar, outlined captions, zoom punches, emoji reactions |
+
+The newer styles come with two scene types, `diagram` (boxes and arrows revealed per narration cue) and `punchline` (one big line plus a pause). They also add `pops:` (text or emoji pop-ups on any scene), code highlighter marks, and sound effects synthesized with ffmpeg, with no samples shipped. `examples/self-contained/storyboard-casual.yaml` shows all of them. The style research behind `dev-explainer-kr` is in [docs/style-research/](docs/style-research/coding-apple-notes.md).
 
 Custom presets go in a file referenced by `styles: ./styles.yaml` (or `--styles`), and can `extends:` a built-in one. See [docs/storyboard.md](docs/storyboard.md#styles).
 
@@ -134,7 +142,7 @@ scenes:
 
 Full reference: [docs/storyboard.md](docs/storyboard.md). Examples:
 
-- [`examples/self-contained/`](examples/self-contained/storyboard.yaml): a local static page, every scene type, English and Korean, length variants. No services needed except edge-tts.
+- [`examples/self-contained/`](examples/self-contained/storyboard.yaml): a local static page with cards, a live browser session, a step-by-step diagram, code and a terminal, in English and Korean, with length variants. No services needed except edge-tts.
 - [`examples/log-detective.yaml`](examples/log-detective.yaml): a port of a hand-written intro video, with a real app server, real CLI output, an LLM answer streamed in the browser, and secret masking.
 - [`examples/chicle.yaml`](examples/chicle.yaml): a port of the Chicle demo, in Korean. `setup:` builds synthetic media, starts a FastAPI backend with a patched network edge and a Vite frontend, and health-checks both. The storyboard also uses role selectors, clicks computed from chart axes, an API-fetched overlay and a 9:16 Shorts cut.
 

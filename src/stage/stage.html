@@ -77,10 +77,146 @@ ul.bul li::before{content:"";flex:none;width:.75vw;height:.75vw;border-radius:50
 .hljs-type,.hljs-class{color:#ffcb6b}.hljs-meta{color:#89ddff}.hljs-variable,.hljs-params{color:#f07178}
 :root[data-theme=light] .hljs-keyword{color:#7c3aed}:root[data-theme=light] .hljs-string{color:#15803d}:root[data-theme=light] .hljs-title{color:#1d4ed8}
 :root[data-theme=light] .hljs-attr{color:#b45309}:root[data-theme=light] .hljs-number{color:#c2410c}
+
+/* ---- looks (style presets set data-dvk-look on <html>) ---------------------------------- */
+:root{--mark:color-mix(in srgb,var(--accent) 38%,transparent)}
+mark.hl{color:inherit;background:linear-gradient(var(--mark),var(--mark)) no-repeat 0 85%/0% 62%;border-radius:.15em;padding:0 .08em;margin:0 -.08em;
+  transition:background-size .45s var(--ease-expo,cubic-bezier(.16,1,.3,1))}
+mark.hl.on{background-size:100% 62%}
+/* punchline */
+.scene.pl{align-items:center;justify-content:center;text-align:center}
+.pl .emo{font-size:12vmin;line-height:1;margin-bottom:2vmin}
+.pl .big{font-size:calc(8.4vw * var(--title-scale,1));font-weight:900;line-height:1.08;letter-spacing:-.03em;max-width:84vw}
+.pl .big.md{font-size:calc(6vw * var(--title-scale,1))}
+.pl .small{font-size:2.4vw;color:var(--mute);margin-top:2vw}
+@media (max-aspect-ratio:1/1){.pl .big{font-size:calc(9.5vw * var(--title-scale,1));max-width:70vw}.pl .big.md{font-size:calc(10vw * var(--title-scale,1))}.pl .small{font-size:4.6vw}.pl .emo{font-size:20vmin}}
+.pl .slam{opacity:0;transform:scale(1.9);animation:slam .5s var(--ease-spring,cubic-bezier(.34,1.56,.64,1)) .08s forwards}
+@keyframes slam{60%{opacity:1}to{opacity:1;transform:none}}
+/* diagram */
+.dg{flex:1;min-height:0;position:relative}
+.dg svg{position:absolute;inset:0;width:100%;height:100%;overflow:visible}
+.dg .node,.dg .edge{opacity:0}
+.dg .node.on,.dg .edge.on{opacity:1}
+.dg .node{transform-box:fill-box;transform-origin:center;transform:scale(.6);transition:opacity .35s var(--ease-expo,cubic-bezier(.16,1,.3,1)),transform .5s var(--ease-spring,cubic-bezier(.34,1.56,.64,1))}
+.dg .node.on{transform:none}
+.dg .edge{transition:opacity .3s var(--ease-expo,cubic-bezier(.16,1,.3,1))}
+.dg .edge path.ln{stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .55s var(--ease-expo,cubic-bezier(.16,1,.3,1))}
+.dg .edge.on path.ln{stroke-dashoffset:0}
+.dg rect.box{fill:var(--bg2);stroke-width:4}
+.dg text{fill:var(--ink);font-family:var(--font)}
+.dg .lbl{font-size:48px;font-weight:750}.dg .sub2{font-size:30px;fill:var(--mute)}.dg .elbl{font-size:28px;fill:var(--mute);font-weight:600}
+.dg .ico{font-size:56px}
+/* typewriter cards */
+.tw .ch{visibility:hidden}.tw .ch.on{visibility:visible}
+.tw .tcur{display:inline-block;width:.55em;height:.9em;background:currentColor;vertical-align:-.08em;margin-left:.08em;animation:blink 1s steps(1) infinite}
+/* hand-drawn underline */
+svg.uline{display:block;width:min(58vw,100%);height:2.2vw;margin:-.6vw 0 1.4vw;overflow:visible}
+.center svg.uline{margin-left:auto;margin-right:auto}
+svg.uline path{fill:none;stroke:var(--accent2);stroke-width:7;stroke-linecap:round;stroke-dasharray:1;stroke-dashoffset:1;animation:draw .9s var(--ease-expo,cubic-bezier(.16,1,.3,1)) .5s forwards}
+@keyframes draw{to{stroke-dashoffset:0}}
+
+/* flat: plain canvas, heavy type, highlighter accents, comic-ish hard shadows */
+[data-dvk-look=flat] #bg,[data-dvk-look=flat] #grade,[data-dvk-look=flat] #grain,[data-dvk-look=flat] #vig{display:none}
+[data-dvk-look=flat] h1,[data-dvk-look=flat] .pl .big{font-weight:900;letter-spacing:-.035em}
+[data-dvk-look=flat] .sub{color:var(--ink);opacity:.78;font-weight:600}
+[data-dvk-look=flat] .sub em,[data-dvk-look=flat] h1 em,[data-dvk-look=flat] .pl em{color:var(--ink);background:linear-gradient(transparent 55%,var(--mark) 55%)}
+[data-dvk-look=flat] .kicker{display:inline-block;align-self:flex-start;background:var(--ink);color:var(--bg);padding:.35em .8em;letter-spacing:.06em;border-radius:.3em}
+[data-dvk-look=flat] .center .kicker{align-self:center}
+[data-dvk-look=flat] .win{border:3px solid var(--ink);border-radius:14px;box-shadow:10px 10px 0 var(--ink);background:#fffdf8}
+[data-dvk-look=flat] .win .bar{border-bottom:3px solid var(--ink)}
+[data-dvk-look=flat] ul.bul li::before{border-radius:3px;background:var(--accent)}
+[data-dvk-look=flat] .dg rect.box{fill:#fffdf8;stroke:var(--ink)!important;filter:drop-shadow(8px 8px 0 var(--ink))}
+[data-dvk-look=flat] .img img{box-shadow:10px 10px 0 var(--ink);border:3px solid var(--ink)}
+[data-dvk-look=flat] mark.hl{background-image:linear-gradient(var(--mark),var(--mark));color:#141414}
+[data-dvk-look=flat] .code.focus .ln.f{background:transparent}
+
+/* whiteboard: marker colours, hand font, strokes drawn in, wobbly lines */
+[data-dvk-look=whiteboard] body{background:var(--bg)}
+[data-dvk-look=whiteboard] #bg{background:linear-gradient(115deg,rgba(255,255,255,.9),transparent 35%,transparent 70%,rgba(0,0,0,.025));animation:none}
+[data-dvk-look=whiteboard] #grade{display:none}
+[data-dvk-look=whiteboard] h1{font-weight:700;letter-spacing:-.01em}
+[data-dvk-look=whiteboard] h1 b,[data-dvk-look=whiteboard] .sub b{color:var(--accent)}
+[data-dvk-look=whiteboard] h1 em,[data-dvk-look=whiteboard] .sub em,[data-dvk-look=whiteboard] .pl em{color:var(--accent2)}
+[data-dvk-look=whiteboard] .kicker{color:#2b8a3e;letter-spacing:.04em;text-transform:none}
+[data-dvk-look=whiteboard] .sub{color:#3a3a40}
+[data-dvk-look=whiteboard] ul.bul li::before{content:"✓";width:auto;height:auto;background:none;color:#2b8a3e;font-weight:800;transform:none}
+[data-dvk-look=whiteboard] .win{background:#fff;border:3px solid #1d1d1f;border-radius:8px;box-shadow:4px 5px 0 rgba(29,29,31,.12)}
+[data-dvk-look=whiteboard] .win .bar{border-bottom:3px solid #1d1d1f}
+[data-dvk-look=whiteboard] .img img{box-shadow:none;border:3px solid #1d1d1f}
+[data-dvk-look=whiteboard] .dg .rough{filter:url(#rough)}
+[data-dvk-look=whiteboard] .dg rect.box{fill:transparent;stroke-width:5;stroke-dasharray:1;stroke-dashoffset:1;transition:stroke-dashoffset .9s var(--ease-expo,cubic-bezier(.16,1,.3,1))}
+[data-dvk-look=whiteboard] .dg .node{transform:none}
+[data-dvk-look=whiteboard] .dg .node.on rect.box{stroke-dashoffset:0}
+[data-dvk-look=whiteboard] .dg .node text{opacity:0;transition:opacity .4s var(--ease-expo,cubic-bezier(.16,1,.3,1)) .45s}
+[data-dvk-look=whiteboard] .dg .node.on text{opacity:1}
+[data-dvk-look=whiteboard] .dg .lbl{font-weight:700}
+[data-dvk-look=whiteboard] mark.hl{background-image:linear-gradient(100deg,transparent 2%,var(--mark) 6%,var(--mark) 94%,transparent 98%)}
+
+/* keynote: black (or near-white) stage, large quiet type, slow fades, centred shots */
+[data-dvk-look=keynote]{--bg:#000;--bg2:#111113;--ink:#f5f5f7;--mute:#a1a1a6;--line:#2a2a2e}
+[data-dvk-look=keynote][data-theme=light]{--bg:#fbfbfd;--bg2:#ffffff;--ink:#1d1d1f;--mute:#6e6e73;--line:#e5e5ea}
+[data-dvk-look=keynote] #grade,[data-dvk-look=keynote] #grain{display:none}
+[data-dvk-look=keynote] #bg{opacity:.35}
+[data-dvk-look=keynote] h1,[data-dvk-look=keynote] .pl .big{font-weight:650;letter-spacing:-.045em}
+[data-dvk-look=keynote] h1 em,[data-dvk-look=keynote] .sub em{color:var(--accent)}
+[data-dvk-look=keynote] .kicker{text-transform:none;letter-spacing:0;font-weight:550;color:var(--accent)}
+[data-dvk-look=keynote] .sub{font-weight:450;line-height:1.45}
+[data-dvk-look=keynote] .win{border:none;border-radius:22px;box-shadow:0 40px 120px rgba(0,0,0,.55)}
+[data-dvk-look=keynote][data-theme=light] .win{box-shadow:0 30px 90px rgba(0,0,0,.14);border:1px solid var(--line)}
+[data-dvk-look=keynote] .img{padding:0 6vw}
+[data-dvk-look=keynote] .stagetitle{text-align:center;font-weight:600;letter-spacing:-.02em}
+[data-dvk-look=keynote] .dg rect.box{stroke-width:2}
+[data-dvk-look=keynote] .dg .node{transform:translateY(14px);transition:opacity 1.2s var(--ease),transform 1.4s var(--ease)}
+[data-dvk-look=keynote] .dg .node.on{transform:none}
+[data-dvk-look=keynote] ul.bul li::before{width:.5vw;height:.5vw;background:var(--mute)}
+
+/* news: navy desk, red label, room for the headline bar and ticker (overlay chrome) */
+[data-dvk-look=news] .scene{padding-top:12vh;padding-bottom:17vh}
+[data-dvk-look=news] .kicker{display:inline-block;align-self:flex-start;background:var(--accent);color:#fff;padding:.3em .75em;letter-spacing:.1em;border-radius:3px}
+[data-dvk-look=news] h1{font-weight:800;letter-spacing:-.02em}
+[data-dvk-look=news] h1 em,[data-dvk-look=news] .sub em{color:var(--accent2)}
+[data-dvk-look=news] ul.bul li::before{border-radius:2px;background:var(--accent)}
+[data-dvk-look=news] .win{border-radius:8px}
+[data-dvk-look=news] .stagetitle{border-left:.5vw solid var(--accent);padding-left:1vw}
+[data-dvk-look=news] .dg rect.box{rx:8}
+
+/* crt: green phosphor, glow, mono, everything a little soft */
+[data-dvk-look=crt]{--ink:#8dffa8;--mute:#3fbf63;--line:#1c5a2c;--bg2:#03150a}
+[data-dvk-look=crt] body{text-shadow:0 0 .18em rgba(57,255,106,.55),0 0 .6em rgba(57,255,106,.25)}
+[data-dvk-look=crt] #bg{background:radial-gradient(70% 60% at 50% 50%,rgba(57,255,106,.09),transparent 70%);animation:none}
+[data-dvk-look=crt] #grade{display:none}
+[data-dvk-look=crt] h1,[data-dvk-look=crt] .pl .big{font-family:var(--mono);font-weight:700;letter-spacing:0}
+[data-dvk-look=crt] .sub,[data-dvk-look=crt] ul.bul li,[data-dvk-look=crt] .kicker,[data-dvk-look=crt] .stagetitle{font-family:var(--mono)}
+[data-dvk-look=crt] .kicker::before{content:"> "}
+[data-dvk-look=crt] .sub{color:var(--mute)}
+[data-dvk-look=crt] h1 em,[data-dvk-look=crt] .sub em,[data-dvk-look=crt] h1 b,[data-dvk-look=crt] .sub b{color:var(--accent2)}
+[data-dvk-look=crt] ul.bul li::before{content:">";width:auto;height:auto;background:none;color:var(--accent);transform:none}
+[data-dvk-look=crt] .win{background:transparent;border:2px solid var(--ink);border-radius:4px;box-shadow:0 0 24px rgba(57,255,106,.25)}
+[data-dvk-look=crt] .win .bar{border-bottom:2px solid var(--line)}
+[data-dvk-look=crt] .dot{background:transparent!important;border:2px solid var(--ink)}
+[data-dvk-look=crt] .term pre,[data-dvk-look=crt] .code pre{color:var(--ink)}
+[data-dvk-look=crt] .code [class^=hljs-]{color:var(--ink)!important;font-style:normal}
+[data-dvk-look=crt] .code .hljs-string,[data-dvk-look=crt] .code .hljs-number{color:var(--accent2)!important}
+[data-dvk-look=crt] .code .hljs-comment{color:var(--mute)!important}
+[data-dvk-look=crt] .img img{filter:sepia(1) hue-rotate(65deg) saturate(2.4) brightness(.9);box-shadow:none;border:2px solid var(--ink)}
+[data-dvk-look=crt] .dg rect.box{fill:transparent;stroke:var(--ink)!important;stroke-width:3}
+[data-dvk-look=crt] .dg text{font-family:var(--mono)}
+[data-dvk-look=crt] .dg .ico{filter:grayscale(1) brightness(1.4)}
+[data-dvk-look=crt] mark.hl{--mark:var(--ink);color:var(--bg)!important;text-shadow:none}
+[data-dvk-look=crt] mark.hl *{color:var(--bg)!important}
+
+/* meme: dark, loud, outlined headline type; top bar comes from the overlay chrome */
+[data-dvk-look=meme] h1,[data-dvk-look=meme] .pl .big{font-weight:900;letter-spacing:-.02em;
+  text-shadow:0 .05em 0 #000,.04em .04em 0 #000,-.04em .04em 0 #000}
+[data-dvk-look=meme] h1 em,[data-dvk-look=meme] .sub em,[data-dvk-look=meme] .pl em{color:var(--accent)}
+[data-dvk-look=meme] .kicker{color:var(--accent2)}
+@media (max-aspect-ratio:1/1){[data-dvk-look=meme] .scene{padding-top:24vh;padding-bottom:38vh}}
 </style>
 </head>
 <body>
 <div id="bg"></div><div id="grade"></div><div id="root"></div><div id="grain"></div><div id="vig"></div>
+<svg width="0" height="0" style="position:absolute"><filter id="rough"><feTurbulence type="fractalNoise" baseFrequency=".018" numOctaves="2" seed="7"/>
+  <feDisplacementMap in="SourceGraphic" scale="5"/></filter></svg>
 <script>
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
@@ -91,8 +227,67 @@ let T0 = 0;
 const untilCue = async (cues, n) => { const c = cues[n]; if (c) await sleep(Math.max(0, T0 + c.start * 1000 - performance.now())); };
 const until = async (sec) => sleep(Math.max(0, T0 + sec * 1000 - performance.now()));
 
+// title text typed character by character (retro looks); returns html and the number of characters
+const typed = (s, cls, from) => {
+  let k = from;
+  const html = md(s).split(/(<[^>]+>|&[a-z#0-9]+;)/).map((p) => !p ? "" : /^</.test(p) ? p :
+    /^&/.test(p) ? `<span class="ch" data-k="${k++}">${p}</span>` : [...p].map((c) => `<span class="ch" data-k="${k++}">${c}</span>`).join("")).join("");
+  return { html: `<span class="${cls}">${html}</span>`, n: k - from };
+};
+const UNDERLINE = '<svg class="uline" viewBox="0 0 600 24" preserveAspectRatio="none"><path pathLength="1" d="M4 15 C 90 6, 170 20, 260 12 S 430 6, 596 13"/></svg>';
+
+// diagram: nodes in a row (or rows), arrows between box edges; reveal order computed in __play
+function diagramSvg(scene) {
+  const W = 1600, H = 820;
+  const vertical = innerHeight > innerWidth;
+  const nodes = scene.nodes;
+  const perRow = scene.columns || (vertical ? (nodes.length > 4 ? 2 : 1) : nodes.length <= 4 ? nodes.length : Math.ceil(nodes.length / 2));
+  const rows = Math.ceil(nodes.length / perRow);
+  const vw = vertical ? 900 : W, vh = vertical ? 1300 : H;
+  const bw = vertical ? Math.min(620, (vw - 80) / perRow - 60) : Math.min(420, (vw - 120) / perRow - 70), bh = vertical ? Math.min(240, (vh - 120) / rows - 110) : 210;
+  const gapY = rows > 1 ? (vh - rows * bh) / (rows + 1) : (vh - bh) / 2;
+  const pos = {};
+  nodes.forEach((n, i) => {
+    const r = Math.floor(i / perRow), c = i % perRow, inRow = Math.min(perRow, nodes.length - r * perRow);
+    const gx = (vw - inRow * bw) / (inRow + 1);
+    pos[n.id] = { x: n.x != null ? n.x * vw - bw / 2 : gx + c * (bw + gx), y: n.y != null ? n.y * vh - bh / 2 : gapY + r * (bh + gapY), w: bw, h: bh };
+  });
+  const colors = scene.colors || ["var(--accent)", "var(--accent2)", "var(--ink)", "#2b8a3e"];
+  const edgePt = (a, b) => {
+    const ca = { x: a.x + a.w / 2, y: a.y + a.h / 2 }, cb = { x: b.x + b.w / 2, y: b.y + b.h / 2 };
+    const dx = cb.x - ca.x, dy = cb.y - ca.y;
+    const t = Math.min(Math.abs((a.w / 2 + 14) / (dx || 1e-6)), Math.abs((a.h / 2 + 14) / (dy || 1e-6)));
+    return { x: ca.x + dx * t, y: ca.y + dy * t };
+  };
+  let g = "";
+  (scene.edges || []).forEach((e, i) => {
+    const a = pos[e.from], b = pos[e.to];
+    const p1 = edgePt(a, b), p2 = edgePt(b, a);
+    const ang = Math.atan2(p2.y - p1.y, p2.x - p1.x), L = 22;
+    const head = `M${p2.x - L * Math.cos(ang - .45)} ${p2.y - L * Math.sin(ang - .45)} L${p2.x} ${p2.y} L${p2.x - L * Math.cos(ang + .45)} ${p2.y - L * Math.sin(ang + .45)}`;
+    const mx = (p1.x + p2.x) / 2, my = (p1.y + p2.y) / 2;
+    g += `<g class="edge rough" data-e="${i}"><path class="ln" pathLength="1" d="M${p1.x} ${p1.y} L${p2.x} ${p2.y}" stroke="var(--mute)" stroke-width="6" fill="none" stroke-linecap="round"/>` +
+      `<path class="ln" pathLength="1" d="${head}" stroke="var(--mute)" stroke-width="6" fill="none" stroke-linecap="round" stroke-linejoin="round"/>` +
+      (e.label ? `<text class="elbl" x="${mx}" y="${my - 22}" text-anchor="middle">${esc(e.label)}</text>` : "") + `</g>`;
+  });
+  nodes.forEach((n, i) => {
+    const p = pos[n.id], cx = p.x + p.w / 2;
+    const hasIco = !!n.icon, ly = p.y + p.h / 2 + (n.sub ? -6 : 14) + (hasIco ? 26 : 0);
+    g += `<g class="node" data-n="${i}"><rect class="box rough" pathLength="1" x="${p.x}" y="${p.y}" width="${p.w}" height="${p.h}" rx="24" style="stroke:${n.color || colors[i % colors.length]}"/>` +
+      (hasIco ? `<text class="ico" x="${cx}" y="${p.y + 72}" text-anchor="middle">${esc(n.icon)}</text>` : "") +
+      `<text class="lbl" x="${cx}" y="${ly}" text-anchor="middle">${esc(n.label)}</text>` +
+      (n.sub ? `<text class="sub2" x="${cx}" y="${ly + 46}" text-anchor="middle">${esc(n.sub)}</text>` : "") + `</g>`;
+  });
+  // crop the view to the boxes (plus room for icons, arrow labels and the stroke) so the diagram fills the stage
+  const ps = Object.values(pos), m = 70;
+  const x0 = Math.min(...ps.map((p) => p.x)) - m, y0 = Math.min(...ps.map((p) => p.y)) - m - 30;
+  const x1 = Math.max(...ps.map((p) => p.x + p.w)) + m, y1 = Math.max(...ps.map((p) => p.y + p.h)) + m;
+  return `<svg viewBox="${x0} ${y0} ${x1 - x0} ${y1 - y0}" preserveAspectRatio="xMidYMid meet">${g}</svg>`;
+}
+
 window.__stage = (scene, opts) => {
   for (const [k, v] of Object.entries(opts.motionVars || {})) document.documentElement.style.setProperty(k, v);
+  document.documentElement.setAttribute("data-dvk-look", opts.look || "");
   const root = document.getElementById("root");
   const el = document.createElement("section");
   const card = scene.card || {};
@@ -106,7 +301,11 @@ window.__stage = (scene, opts) => {
     if (scene.logo) h += `<img class="logo fade"${st()} src="${esc(scene.logo)}">`;
     const kicker = scene.step ? `${opts.stepLabel || "Step"} ${scene.step}${scene.kicker ? " · " + scene.kicker : ""}` : scene.kicker;
     if (kicker) h += `<div class="kicker fade"${st()}>${md(kicker)}</div>`;
-    if (scene.title && card.kinetic) {
+    if (scene.title && card.typewriter) {
+      const t = typed(scene.title, "tt", 0);
+      h += `<h1 class="tw${scene.title.length > 34 ? " md" : ""}">${t.html}<span class="tcur"></span></h1>`;
+      n += 1;
+    } else if (scene.title && card.kinetic) {
       // kinetic type: words pop in one after another
       const words = md(scene.title).split(/(\s+|<[^>]+>)/).filter(Boolean);
       let k = 0;
@@ -114,6 +313,7 @@ window.__stage = (scene, opts) => {
         `<span class="w" style="animation-delay:calc(.15s + ${k++} * var(--stagger,.1333s) * 1.5)">${w}</span>`).join("") + `</h1>`;
       n += 3;
     } else if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}"${st()}>${md(scene.title)}</h1>`;
+    if (scene.title && card.underline) h += UNDERLINE;
     if (scene.subtitle) h += `<p class="sub fade"${st()}>${md(scene.subtitle)}</p>`;
     if (scene.bullets) h += `<ul class="bul">${scene.bullets.map((b) => `<li class="hidden">${md(b)}</li>`).join("")}</ul>`;
     if (scene.html) h += scene.html;
@@ -140,6 +340,15 @@ window.__stage = (scene, opts) => {
     el.innerHTML = (scene.heading ? `<div class="stagetitle fade">${md(scene.heading)}</div>` : "") +
       `<div class="win code fade" style="--i:1"><div class="bar"><span class="dot"></span><span class="dot"></span><span class="dot"></span>&nbsp; ${esc(scene.title || "")}</div>
       <pre ${size}>${lines.map((l) => `<span class="ln">${l || " "}</span>`).join("")}</pre></div>`;
+  } else if (scene.type === "punchline") {
+    el.classList.add("pl");
+    const long = String(scene.text || "").length > 22;
+    el.innerHTML = (scene.emoji ? `<div class="emo slam">${esc(scene.emoji)}</div>` : "") +
+      (scene.text ? `<div class="big slam${long ? " md" : ""}">${md(scene.text)}</div>` : "") +
+      (scene.subtitle ? `<div class="small fade" style="--i:4">${md(scene.subtitle)}</div>` : "") +
+      (card.underline ? UNDERLINE.replace('class="uline"', 'class="uline" style="width:40vw;margin:1vw auto 0"') : "");
+  } else if (scene.type === "diagram") {
+    el.innerHTML = (scene.title ? `<div class="stagetitle fade">${md(scene.title)}</div>` : "") + `<div class="dg">${diagramSvg(scene)}</div>`;
   } else if (scene.type === "image") {
     el.innerHTML = (scene.title ? `<div class="stagetitle fade">${md(scene.title)}</div>` : "") +
       `<div class="img fade ${scene.fit === "cover" ? "cover" : ""} ${scene.kenburns === false ? "" : "kb"}" style="--i:1;--kb-dur:${opts.duration + 1}s"><img src="${esc(opts.src)}"></div>`;
@@ -155,6 +364,13 @@ const parseRange = (r) => String(r).split(",").flatMap((p) => {
 // Runs the scene's timeline. Resolves when its own animations are done.
 window.__play = async (scene, cues, opts) => {
   T0 = performance.now();
+  const tasks = [];
+  if (scene.type === "card" && scene.card?.typewriter) tasks.push(typeTitle());
+  if (scene.type === "diagram") tasks.push(playDiagram(scene, cues));
+  if (scene.type === "code" && scene.marks) tasks.push(...scene.marks.map(async (m) => {
+    if (m.cue != null) await untilCue(cues, m.cue); else await until(m.at ?? 0.6);
+    markText(m.text ?? m, m.lines);
+  }));
   if (scene.type === "card" && scene.bullets) {
     const lis = [...document.querySelectorAll("ul.bul li")];
     const byCue = scene.reveal === "narration" || (scene.reveal == null && cues.length >= lis.length + 1 && lis.length > 1);
@@ -176,9 +392,63 @@ window.__play = async (scene, cues, opts) => {
       lns.forEach((l, i) => l.classList.toggle("f", set.has(i + 1)));
       const first = lns[Math.min(...set) - 1];
       if (first) first.scrollIntoView({ block: "center", behavior: "smooth" });
+      if (f.mark) setTimeout(() => [].concat(f.mark).forEach((m) => markText(m, f.lines)), 250);
     }
   }
+  await Promise.all(tasks);
 };
+
+// highlighter sweep over every occurrence of `text` (in `lines` when given)
+function markText(text, lines) {
+  const set = lines ? new Set(parseRange(lines)) : null;
+  const lns = [...document.querySelectorAll(".code .ln")].filter((l, i) => !set || set.has(i + 1));
+  const made = [];
+  for (const ln of lns) {
+    const w = document.createTreeWalker(ln, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    for (let n; (n = w.nextNode());) if (n.textContent.includes(text)) nodes.push(n);
+    for (const n of nodes) {
+      const i = n.textContent.indexOf(text);
+      const mid = n.splitText(i); mid.splitText(text.length);
+      const m = document.createElement("mark"); m.className = "hl";
+      mid.parentNode.replaceChild(m, mid); m.appendChild(mid);
+      made.push(m);
+    }
+  }
+  requestAnimationFrame(() => requestAnimationFrame(() => made.forEach((m) => m.classList.add("on"))));
+  return made.length;
+}
+
+async function typeTitle() {
+  const chs = [...document.querySelectorAll("h1.tw .ch")];
+  await sleep(250);
+  for (const c of chs) { c.classList.add("on"); await sleep(38 + Math.random() * 40); }
+}
+
+// diagram reveal: explicit cue/at per node or edge; otherwise nodes in order, each followed by the
+// edges it completes, spread over the narration cues (or 0.55 s apart without narration)
+async function playDiagram(scene, cues) {
+  const items = [];
+  const shown = new Set(), usedE = new Set();
+  scene.nodes.forEach((n, i) => {
+    items.push({ kind: "node", i, spec: n });
+    shown.add(n.id);
+    (scene.edges || []).forEach((e, k) => { if (!usedE.has(k) && shown.has(e.from) && shown.has(e.to)) { usedE.add(k); items.push({ kind: "edge", i: k, spec: e }); } });
+  });
+  const auto = items.filter((x) => x.spec.cue == null && x.spec.at == null);
+  auto.forEach((x, j) => {
+    if (cues.length >= 2) { x.cueAuto = Math.min(cues.length - 1, Math.floor(j * cues.length / auto.length)); }
+    else x.atAuto = 0.4 + j * 0.55;
+  });
+  // several items on one cue: stagger them in list order
+  const perCue = {};
+  for (const x of items) { const c = x.spec.at == null ? x.spec.cue ?? x.cueAuto : null; if (c != null) x.offset = (perCue[c] = (perCue[c] ?? -1) + 1) * 0.45 + (x.spec.delay ?? 0); }
+  const when = (x) => x.spec.at ?? x.atAuto ?? ((cues[x.spec.cue ?? x.cueAuto]?.start ?? 0) + (x.offset ?? 0));
+  for (const x of items.sort((a, b) => when(a) - when(b))) {
+    await until(when(x));
+    document.querySelector(x.kind === "node" ? `.dg .node[data-n="${x.i}"]` : `.dg .edge[data-e="${x.i}"]`)?.classList.add("on");
+  }
+}
 
 async function playTerm(scene, cues, opts) {
   const el = document.getElementById("tout");

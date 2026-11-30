@@ -8,12 +8,18 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 |---|---|---|
 | `title`, `name` | file name | `name` names the output files |
 | `lang`, `languages` | `en`, `[lang]` | any value can be a map `{en: ..., ko: ...}` keyed by these languages; build one with `--lang ko`, or all with `--lang all` |
-| `style` | none | `clean`, `dev`, `promo`, `tutorial`, `shorts`, or a custom name ([Styles](#styles)) |
+| `style` | none | `clean`, `dev`, `promo`, `tutorial`, `shorts`, `dev-explainer-kr`, `whiteboard`, `keynote`, `news-brief`, `retro-terminal`, `meme-shorts`, or a custom name ([Styles](#styles)) |
 | `styles` | | file with custom presets |
 | `length` | none | target length: `30`, `30s`, `1m30s`, `teaser`/`short`/`standard`/`long`, or `{target: 30, autoVariants: simple, tolerance: 0.05}` |
 | `voice` | edge | [Voices](#voices) |
 | `video` | `{width: 1920, height: 1080, fps: 30}` | the recording size; `shorts` makes it 1080×1920 |
-| `theme` | `{preset: dark}` | `preset`: dark, light, midnight or sunset; plus `accent`, `accent2`, `background`, `foreground`, `font`, `mono` |
+| `theme` | `{preset: dark}` | `preset`: dark, light, midnight or sunset; plus `accent`, `accent2`, `background`, `foreground`, `font`, `mono`, `mark` (highlighter colour) |
+| `look` | from style | stage skin: `flat`, `whiteboard`, `keynote`, `news`, `crt`, `meme` |
+| `chrome` | from style | overlay furniture on every scene: `{headline, ticker, label, tickerTag, scanlines, tint, memeBars}`; `chrome: false` on a scene turns it off there. Not drawn on `video` scenes or vhs terminals (they are separate clips), so use the HTML terminal (`vhs: false`) when the bar must stay up |
+| `ticker` | chapter titles | items for a news ticker (a list, or a language map of lists) |
+| `sfx` | from style | synthesized sound effects `{volume, transition, pop, punchline}` with sounds `pop`, `whoosh`, `ding`, `blip`, `click`; `sfx: false` silences them |
+| `frame` | from style | `{inset: 0.85, color}` shows browser scenes smaller, centred on a flat colour |
+| `pops` | from style | look of keyword pop-ups: `{scale, punch, background, color, accent}` |
 | `transition` | `{type: fade, duration: 0.5}` | `fade`, `fadeblack`, `fadewhite`, `dissolve`, `slide`/`slideleft`/`slideright`/`slideup`/`slidedown`, `smoothleft`, `wipeleft`, `circleopen`, `radial`, `zoomin`, `none` |
 | `timing` | `{lead: 0.4, gap: 0.35, hold: 0.6}` | silence before the first line, between lines, and after the last one |
 | `pronounce` | | `{"Fly.io": "Fly dot I O"}`: spoken text only; captions keep the original |
@@ -26,7 +32,7 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `safeZones` | built-in | extra or overridden platform zones: `{tiktok: [{name, x, y, w, h}]}` in a 1080×1920 (or 1080×1080) frame |
 | `terminal` | | `{engine: vhs}` renders every terminal scene with vhs |
 | `motion` | from style | `{ease: expo, spring, quint; stagger: 3–6 frames; enter: {rise, scale, duration}; background: {drift, grade, grain, vignette}; stillZoom}` |
-| `captions` | burn + srt + vtt | `{burn, srt, vtt, maxChars, persistent, style: {scale, background, color, font, weight}}`; `captions: false` turns off burn-in |
+| `captions` | burn + srt + vtt | `{burn, srt, vtt, maxChars, persistent, offset (fraction of height to lift them), style: {scale, background, color, font, weight, stroke, uppercase}}`; `captions: false` turns off burn-in |
 | `music` | | `{file, volume: 0.18, duck: true, ratio, threshold}` or just a path; bring your own track |
 | `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1, platforms: [tiktok, reels, shorts] or false}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, dir}`; use `false` to skip one |
 | `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex]}` |
@@ -41,7 +47,7 @@ Every scene has these fields:
 | key | |
 |---|---|
 | `id` | letters, digits, `-`, `_`; used by `dvk preview <id>` |
-| `type` | `card`, `browser`, `terminal`, `code`, `image`, `video` (inferred if omitted) |
+| `type` | `card`, `browser`, `terminal`, `code`, `image`, `video`, `diagram`, `punchline` (inferred if omitted) |
 | `narration` | a string (split into sentences, one caption each), a list (one cue per item), or items like `{text, say, caption}`. Variants: `{short: ..., medium: ..., long: ...}` |
 | `captions` | a list overriding the caption of each line, or `false` |
 | `pronounce` | per-scene additions |
@@ -53,6 +59,9 @@ Every scene has these fields:
 | `lowerThird` | `{title, subtitle, at: 0.6, hold: 4.5}` |
 | `expect` | text that must be visible in this scene |
 | `badge`, `mask` | per scene |
+| `pops` | keyword pop-ups and reaction stickers: `[{text, emoji, cue or at, delay, pos: center/top/bottom/left/right/tl/tr/bl/br or [x%, y%], hold: 1.5, punch, scale, sfx}]`. Text and emoji only. Works on every scene type except `video` and vhs terminals |
+| `look`, `chrome`, `frame`, `sfx` | per-scene overrides (`false` turns chrome, frame or sfx off) |
+| `headline`, `top` | text for the news headline bar or the meme top bar (defaults: the current chapter) |
 
 ### card
 
@@ -93,7 +102,20 @@ With `vhs: true` (or `vhs: {theme, fontSize, typingSpeed, padding, margin, backg
 
 ### code
 
-`code` or `file`, `lang`, `title`, `heading`, `fontSize`, and `focus: [{lines: "3-5", cue: 1}, {lines: null, at: 6}]` to dim everything except the focused lines.
+`code` or `file`, `lang`, `title`, `heading`, `fontSize`, and `focus: [{lines: "3-5", cue: 1}, {lines: null, at: 6}]` to dim everything except the focused lines. Add `mark: token` (or a list) to a focus entry for a highlighter sweep over that token, or `marks: [{text, cue | at, lines}]` on the scene.
+
+### diagram
+
+`title`, `nodes`, `edges`, `columns`, `colors`. Boxes and arrows drawn on the stage and revealed step by step.
+
+- `nodes`: `[{id, label, sub, icon (emoji), color, x, y (0..1), cue | at, delay}]`, or plain strings (the id is the slugged label)
+- `edges`: `[{from, to, label, cue | at, delay}]`, or strings like `"a -> b: label"`
+
+Without `cue`/`at`, nodes appear in order, each followed by the arrows it completes, spread over the narration lines (0.55 s apart when there is no narration). Items that share a cue are staggered by 0.45 s. The look decides how they appear: they pop on `flat`, get drawn stroke by stroke on `whiteboard`, and fade slowly on `keynote`.
+
+### punchline
+
+`text`, `emoji`, `subtitle`, `pause` (silence after the line, default 0.9 s), `sound` (default: the style's `sfx.punchline`). One big line slams in for a joke or a reveal. The scene can be as short as 1.2 s.
 
 ### image
 
@@ -131,9 +153,11 @@ Offline `say` voices: Samantha (en), Yuna (ko).
 | field | |
 |---|---|
 | `theme` | colors and fonts (see above) |
-| `card` | `{align: center or left, titleScale, kinetic: true (words pop in), stepNumbers: true}` |
+| `card` | `{align: center or left, titleScale, kinetic: true (words pop in), stepNumbers: true, typewriter: true, underline: true (hand-drawn)}` |
+| `look`, `chrome`, `sfx`, `frame`, `pops` | see the top-level table |
+| `vhs` | default vhs settings for terminal scenes, e.g. `{theme: Homebrew}` |
 | `transition` | `{type, duration}` |
-| `captions` | `{persistent, maxChars, style: {scale, background, weight, font}}` |
+| `captions` | `{persistent, maxChars, offset, style: {scale, background, color, weight, font, stroke, uppercase}}` |
 | `cursor` | `{speed, size}` |
 | `zoom` | `{scale, ms}`: the default intensity for `zoom:` actions |
 | `music` | `{volume, ratio}`: a higher ratio ducks more |

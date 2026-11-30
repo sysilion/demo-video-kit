@@ -73,8 +73,25 @@ scenes:
   - id: code
     type: code
     file: ./acme.config.ts
-    focus: [{ lines: "2-3", cue: 0 }]
+    focus: [{ lines: "2-3", cue: 0, mark: sync }]   # mark: highlighter sweep on a token
+    pops: [{ text: 설정 끝, cue: 0, pos: br }]        # keyword pop-up (text/emoji only)
     narration: 설정은 파일 하나면 충분합니다.
+
+  - id: how
+    type: diagram                            # boxes + arrows revealed step by step
+    title: 어떻게 동작하나요?
+    nodes:
+      - { id: app, label: 앱, icon: "📱", cue: 0 }
+      - { id: api, label: API, sub: 서버, cue: 1 }
+    edges: ["app -> api: 요청"]
+    narration: [앱이 요청을 보내면, API가 처리합니다.]
+
+  - id: joke
+    type: punchline                          # big text + short pause, for jokes
+    emoji: "🫠"
+    text: 근데 문서는 아무도 안 읽음
+    pause: 0.9
+    narration: 참고로 문서는 아무도 안 읽어요.
 
   - id: outro
     type: card
@@ -89,3 +106,5 @@ Targets: a CSS selector, `text=Label`, `{text: ..., exact: true}`, `{role: tab, 
 Action options: `cue: n`, `at: sec`, `optional: true`, `key: true`, `timeout: sec`.
 Short-form output: `outputs: { formats: [16x9, { aspect: 9x16, platforms: [tiktok, reels, shorts], fit: blur }] }`.
 Other scene types: `image` (`src`, `fit`, `kenburns`) and `video` (`src`, `start`, `duration: clip`).
+Pops: `pops: [{text | emoji, cue | at, delay, pos: center/top/bottom/left/right/tl/tr/bl/br, hold, punch}]` on any scene except video.
+News styles: `ticker: [item, ...]` at the top level; `headline:` per scene. Meme top bar: `top:` per scene.

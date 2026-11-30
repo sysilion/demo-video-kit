@@ -18,6 +18,8 @@ test("no linear (or default) easing anywhere in the stage or overlay", () => {
     assert.ok(decls.length >= 4, f);
     for (const d of decls) {
       if (/^none$/.test(d.trim()) || /^\$\{/.test(d.trim())) continue;
+      // the one exception: a news ticker scrolls at constant speed (documented in motion-rules.md)
+      if (/^dvk-tick\b/.test(d.trim())) continue;
       assert.ok(!/\blinear\b(?!-gradient)/.test(d), `${f}: linear easing in "${d}"`);
       assert.ok(!/(^|[\s,])(ease|ease-in|ease-out|ease-in-out)([\s,]|$)/.test(d), `${f}: default easing keyword in "${d}"`);
       for (const part of topLevel(d)) {

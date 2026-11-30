@@ -10,7 +10,9 @@ import { pronounce } from "./storyboard.mjs";
 import { runSetup } from "./setup.mjs";
 import { hasVhs, renderVhs } from "./vhs.mjs";
 import { synthAll } from "./tts/index.mjs";
-import { launchBrowser, preflightScene, recordScene } from "./record.mjs";
+import { launchBrowser, popTime, preflightScene, recordScene } from "./record.mjs";
+import { ensureSfx, sfxEvents } from "./sfx.mjs";
+import { canvasColor } from "./styles.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
   renderCaptionPNGs, renderFormat, thumbnail } from "./compose.mjs";
 import { toSRT, toVTT } from "./captions.mjs";
@@ -210,13 +212,16 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       const { narr, voice } = await narrate(sbp, use, log, work);
       log(`3/6 recording ${use.length} scene(s)${pass > 1 ? " (pass 2, re-fitted with measured timings)" : ""}`);
       const recs = {};
+      let elapsed = 0;   // running time, so a ticker keeps scrolling across cuts
       for (const s of use) {
         const n = narr[s.id];
         const useVhs = s.type === "terminal" && (s.vhs ?? (sb.terminal?.engine === "vhs")) && s.vhs !== false;
         if (useVhs && !hasVhs()) warn(`${s.id}: vhs not installed (brew install vhs); using the HTML terminal`);
         if (useVhs && hasVhs()) {
           const tp = s.theme?.preset ?? sb.theme.preset;
-          const r = await renderVhs(s, term[s.id], sbp, { dir: path.join(work, `vhs-${s.id}`), audio: n.audio, cueStarts: n.cues.map((c) => c.start), preset: tp });
+          const vs = { ...(sb.vhsStyle || {}), ...(typeof s.vhs === "object" ? s.vhs : {}) };
+          if (!vs.background && (sb.theme.background || s.look)) vs.background = canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look);
+          const r = await renderVhs({ ...s, vhs: vs }, term[s.id], sbp, { dir: path.join(work, `vhs-${s.id}`), audio: n.audio, cueStarts: n.cues.map((c) => c.start), preset: tp });
           const duration = round(Math.max(r.duration, n.audio + (s.hold ?? sb.timing.hold)));
           recs[s.id] = { duration, actionsEnd: round(r.duration), audio: n.audio, clip: r.file,
             text: (term[s.id] || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n") };
@@ -226,11 +231,12 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
           recs[s.id] = { duration, actionsEnd: 0, audio: n.audio, text: "" };
         } else {
           const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
-            scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id] });
+            scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id], offset: elapsed });
           recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat, boxes: rec.boxes };
           if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
         }
         const r = recs[s.id];
+        elapsed += r.duration - (s.transition.type === "none" ? 0 : s.transition.duration);
         if (n.audio > r.duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${r.duration}s)`);
         log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s`);
       }
@@ -270,7 +276,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       const r = recs[s.id];
       if (r.clip) await encodeClip({ ...s, src: r.clip, start: 0 }, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
       else if (s.type === "video") await encodeClip(s, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
-      else await encodeFrames(r.concat, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
+      else await encodeFrames(r.concat, seg, { ...base, duration: r.duration, fast, pad: pads[s.id],
+        frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
       return { id: s.id, file: seg, duration: round(r.duration + pads[s.id]) };
     }));
     const tl = timeline(segs.map((s) => s.duration), wantX);
@@ -280,6 +287,10 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const total = round(probeDuration(master));
 
     const lines = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ wav: c.wav, at: tl.starts[i] + c.start })));
+    // synthesized sound effects (transitions, pops, punchlines) when the style asks for them
+    const sfx = sfxEvents(scenes, tl.starts, Object.fromEntries(scenes.map((s) => [s.id, narr[s.id].cues])), sb.sfx, popTime);
+    for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume });
+    if (sfx.length) log(`   sound effects: ${sfx.length} (${[...new Set(sfx.map((e) => e.name))].join(", ")})`);
     const audio = path.join(work, "audio.m4a.wav");
     await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work });
 
@@ -317,6 +328,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       const zones = isPreview ? [] : zonesFor(fmt, size, sb.safeZones);
       const area = captionArea(zones, size);
       if (area.bottom) layout.captionBottom = Math.max(layout.captionBottom, area.bottom);
+      // styles with bottom furniture (a news ticker) lift captions on the master aspect
+      if (sb.captions.offset && fmt.aspect === mAspect) layout.captionBottom = Math.max(layout.captionBottom, Math.round(size.h * sb.captions.offset));
       let caps = [];
       if (sb.captions.burn !== false && placed.length) {
         const cols = Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1) * (mAspect === "9x16" ? 1.6 : 1) / (sb.captions.style?.scale ?? 1) ** 0.5);

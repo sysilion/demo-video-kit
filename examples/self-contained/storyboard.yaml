@@ -2,15 +2,14 @@
 #   dvk build examples/self-contained/storyboard.yaml --lang all
 title: Tasklet
 name: tasklet
-style: clean               # try --style promo / dev / tutorial / shorts
+style: clean               # try --style promo / dev / tutorial / shorts / whiteboard / keynote / news-brief / retro-terminal
 lang: en
 languages: [en, ko]
 
 voice:
   backend: edge            # edge | say | piper | command
-  en: { voice: en-US-AndrewNeural, rate: "+4%" }
-  ko: { voice: ko-KR-SunHiNeural, rate: "+6%" }
   fallback: say            # offline fallback (macOS)
+  # no voice names here, so each style picks its own; pin one with  en: { voice: en-US-AndrewNeural, rate: "+4%" }
 
 serve: ./site              # served locally; use {{base}} in URLs
 pronounce:
@@ -22,6 +21,9 @@ outputs:
 check:
   forbid: ["lorem ipsum", "/hunter2/i"]
   expect: [Tasklet]
+ticker:                    # used by styles with a news ticker (news-brief); defaults to the chapter titles
+  en: ["Tasklet 1.4: sync across every device", "New: tags and filters", "CLI: weekly stats", "Free and open source"]
+  ko: ["태스클릿 1.4: 모든 기기 동기화", "신규: 태그와 필터", "CLI: 주간 통계", "무료 오픈소스"]
 
 scenes:
   - id: intro
@@ -93,18 +95,24 @@ scenes:
       - zoom: out
 
   - id: arch
-    type: image
+    type: diagram             # boxes and arrows, revealed one by one with the narration
     priority: 3
     chapter: { en: How it works, ko: 동작 방식 }
-    src: ./diagram.svg
     title: { en: How sync works, ko: 동기화 방식 }
+    nodes:
+      - { id: browser, label: { en: Browser, ko: 브라우저 }, sub: { en: local storage, ko: 로컬 저장소 }, cue: 0 }
+      - { id: sync, label: { en: Sync engine, ko: 동기화 엔진 }, sub: CRDT · offline-first, cue: 1 }
+      - { id: devices, label: { en: Your devices, ko: 내 기기들 }, sub: { en: phone · laptop, ko: 휴대폰 · 노트북 }, cue: 1, delay: 0.6 }
+    edges:
+      - { from: browser, to: sync, cue: 1 }
+      - { from: sync, to: devices, cue: 1, delay: 0.6 }
     narration:
       medium:
-        en: Everything is stored locally first, then synced to your other devices.
-        ko: 모든 데이터는 먼저 기기에 저장되고, 이후 다른 기기와 동기화됩니다.
+        en: [Everything is stored locally first., "Then it syncs to your other devices."]
+        ko: [모든 데이터는 먼저 기기에 저장되고., 이후 다른 기기와 동기화됩니다.]
       long:
-        en: Everything is stored locally first, in your browser. A small sync engine merges changes, so your phone and laptop always agree, even after a day offline.
-        ko: 모든 데이터는 먼저 브라우저 안에 저장됩니다. 작은 동기화 엔진이 변경 사항을 합쳐서, 하루 동안 오프라인이었어도 휴대폰과 노트북이 항상 같은 상태를 유지해요.
+        en: [Everything is stored locally first, in your browser., "A small sync engine merges changes, so your phone and laptop always agree, even after a day offline."]
+        ko: [모든 데이터는 먼저 브라우저 안에 저장됩니다., "작은 동기화 엔진이 변경 사항을 합쳐서, 하루 동안 오프라인이었어도 휴대폰과 노트북이 항상 같은 상태를 유지해요."]
 
   - id: code
     type: code
@@ -119,9 +127,9 @@ scenes:
         reminders: true,
         theme: "auto",
       };
-    focus:
-      - { lines: "3", cue: 0 }
-      - { lines: "4", cue: 1 }
+    focus:                    # mark: highlighter sweep over a token in the focused lines
+      - { lines: "3", cue: 0, mark: '"local"' }
+      - { lines: "4", cue: 1, mark: peers }
     narration:
       en:
         - Configuration is one small file. Storage stays local.

@@ -24,7 +24,19 @@ dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang 
    - Shape: hook or title card, then the core demo scene (`priority: 9`, `required: true`), then 1 to 3 supporting scenes, then an outro card with the URL.
    - Write narration as short spoken sentences, one claim each. Use `cue: n` so actions happen as the line is spoken. Mark the money shot with `key: true`.
    - Add `pronounce:` for acronyms and domains. Put secrets in `mask:`, banned words in `check.forbid`, and must-see text in `check.expect`.
-3. **Choose voice, style and length.** See [references/voices-styles-length.md](references/voices-styles-length.md). Motion is handled by the style; [references/motion-rules.md](references/motion-rules.md) has the rules for any custom `html:`.
+3. **Choose voice, style and length.** Use the "which style when" table in [references/voices-styles-length.md](references/voices-styles-length.md):
+
+   | style | use it for |
+   |---|---|
+   | `clean` / `dev` / `promo` / `tutorial` / `shorts` | SaaS demos / devtools / launches / how-tos / plain 9:16 |
+   | `dev-explainer-kr` | fast, funny Korean dev explainers: keyword pops, highlighter, punchlines, SFX |
+   | `whiteboard` | concept and architecture explainers; diagrams draw themselves |
+   | `keynote` | product reveals: big quiet type, slow fades, centred shots |
+   | `news-brief` | changelogs and release notes: headline bar, ticker |
+   | `retro-terminal` | fun CLI tools: CRT green, scanlines, typewriter |
+   | `meme-shorts` | meme-y vertical cuts: top bar, outlined captions, zoom punches |
+
+   The newer styles add scene types and props. Use `diagram` (boxes and arrows revealed per cue) for "how it works", `punchline` (one big line plus a pause) for a joke, `pops:` for 2–6-character keyword pop-ups or emoji reactions, and `focus: [{lines, mark: token}]` to highlight code. For casual Korean narration, follow [references/narration-casual-ko.md](references/narration-casual-ko.md). Motion is handled by the style; [references/motion-rules.md](references/motion-rules.md) has the rules for any custom `html:`.
 4. **Dry run.** `dvk check --dry-run` runs every browser action in seconds. It fails with the scene, the step and the selector for a missing element, a failed navigation or a console error. Fix these first. `dvk build` also runs it.
 5. **Review sheet, then fix, before the full render.** Run `dvk review [--style X] [--duration N]` (seconds, no TTS playback). Open each `review-N.png` it prints and **look at it**. For every scene it shows the first frame after the cut, the key frame and the last frame before the next cut, plus 9:16 and 1:1 mock-ups with the TikTok, Reels and Shorts UI areas in red. Check for:
    - empty or half-loaded screens, a wrong page, or a key frame that doesn't show the point of its narration

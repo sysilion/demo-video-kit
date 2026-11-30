@@ -1,0 +1,163 @@
+# The same Tasklet demo, written as a fast, casual dev explainer: punchy keyword pop-ups,
+# a step-by-step diagram, highlighter on code and a deadpan punchline.
+#   dvk build examples/self-contained/storyboard-casual.yaml --duration 30
+#   dvk build examples/self-contained/storyboard-casual.yaml --style meme-shorts --duration 30
+# Narration tone: see skill/references/narration-casual-ko.md
+title: Tasklet
+name: tasklet-casual
+style: dev-explainer-kr
+lang: ko
+languages: [ko, en]
+
+voice:
+  backend: edge            # the style picks a lively voice and a faster rate
+  fallback: say
+
+serve: ./site
+pronounce:
+  CLI: C L I
+  CRDT: C R D T
+  storage: 스토리지
+  peers: 피어스
+outputs:
+  gif: false               # formats come from the style: 16x9 here, 9x16 with meme-shorts
+check:
+  forbid: ["lorem ipsum"]
+  expect: [Tasklet]
+
+scenes:
+  - id: hook
+    type: card
+    priority: 8
+    chapter: { ko: 오늘의 주제, en: Today }
+    kicker: { ko: 오늘의 주제, en: "Today's topic" }
+    title: { ko: "할 일 앱을 **또** 만들었다고?", en: "*Another* to-do app?" }
+    subtitle: { ko: 근데 이건 *좀 다름*, en: "Hear me out. This one's *different*." }
+    narration:
+      short:
+        ko: 할 일 앱? 또? 근데 이건 좀 달라.
+        en: Another to-do app? Yep. But hear me out.
+      medium:
+        ko: 할 일 앱이 또 나왔다고? 근데 이건 좀 달라. 가입도 없고, 인터넷 없어도 돌아가.
+        en: Another to-do app? Yep. But this one has no sign-up, and it works offline.
+
+  - id: app
+    type: browser
+    priority: 9
+    required: true
+    chapter: { ko: 써 보기, en: Try it }
+    url: "{{base}}/index.html"
+    zoomPage: 1.45
+    expect: [Tasklet]
+    pops:                     # keyword pop-ups (text/emoji only), timed to narration lines
+      - { text: { ko: 로딩 0초, en: 0s loading }, cue: 1, pos: tr }
+      - { emoji: "😎", text: "2 / 4", cue: 2, pos: br, delay: 1.2 }
+    narration:
+      short:
+        ko: [할 일 쓰고 추가., 바로 맨 위에 꽂힘., 체크하면 진행률 쭉.]
+        en: [Type it. Add it., It lands on top. Instantly., Tick it. Progress goes up.]
+      medium:
+        ko:
+          - 자, 할 일 하나 쓰고 추가 누르면,
+          - 로딩? 그런 거 없음. 바로 맨 위에 꽂혀.
+          - 체크 두 번 하면 진행률이 알아서 올라가. 오늘 할 만큼 했다.
+        en:
+          - So you type a task, and hit add.
+          - Loading spinner? Never heard of her. It's already on top.
+          - Tick two boxes, and the progress panel does the math. Good enough for today.
+    actions:
+      - click: "#q"
+      - type: { ko: 데모 영상 공개하기, en: Ship the demo video }
+      - click: "#add"
+      - cue: 1
+      - highlight: "#list li:first-child"
+        label: { ko: 새 항목, en: New }
+      - pause: 0.8
+      - cue: 2
+      - clear
+      - click: "#list li:nth-child(2) .box"
+      - pause: 0.3
+      - click: "#list li:nth-child(3) .box"
+      - zoom: "#stats"
+        scale: 1.7
+      - pause: 1.2
+      - zoom: out
+
+  - id: sync
+    type: diagram
+    priority: 6
+    chapter: { ko: 동기화, en: Sync }
+    title: { ko: 동기화는 어떻게 함?, en: So how does sync work? }
+    nodes:
+      - { id: browser, icon: "💾", label: { ko: 브라우저, en: Browser }, sub: { ko: 일단 여기 저장, en: saved here first }, cue: 0 }
+      - { id: engine, icon: "🔀", label: { ko: 동기화 엔진, en: Sync engine }, sub: { ko: 변경 사항 합치기, en: merges changes }, cue: 1 }
+      - { id: devices, icon: "📱", label: { ko: 내 기기들, en: Your devices }, sub: { ko: 폰 · 노트북, en: phone · laptop }, cue: 2 }
+    edges:
+      - { from: browser, to: engine, cue: 1 }
+      - { from: engine, to: devices, cue: 2 }
+    narration:
+      short:
+        ko: [일단 로컬에 저장., 엔진이 합치고., 기기들한테 뿌림.]
+        en: [Saved locally first., The engine merges., Every device gets it.]
+      medium:
+        ko: [데이터는 일단 내 브라우저에 저장되고., 동기화 엔진이 변경 사항을 합쳐서., 폰이랑 노트북에 똑같이 뿌려 줘.]
+        en: [Your data lands in your browser first., A small sync engine merges the changes., And your phone and laptop end up identical.]
+
+  - id: code
+    type: code
+    priority: 5
+    title: tasklet.config.js
+    lang: javascript
+    code: |
+      // tasklet.config.js
+      export default {
+        storage: "local",        // never leaves the device
+        sync: { peers: ["laptop", "phone"] },
+        reminders: true,
+      };
+    focus:
+      - { lines: "3", cue: 0, mark: '"local"' }
+      - { lines: "4", cue: 1, mark: peers }
+    pops:
+      - { text: { ko: 설정 끝, en: that's it }, cue: 1, pos: br, delay: 1.0 }
+    narration:
+      ko: [설정은 이게 끝. storage는 local이라 데이터가 밖으로 안 나가., 기기 추가? peers에 이름만 적으면 됨.]
+      en: [That's the whole config. Storage is local, so nothing leaves the device., New device? Add a name to peers. Done.]
+
+  - id: joke
+    type: punchline           # big text + a short silence, for the joke
+    priority: 7
+    emoji: "🫠"
+    text: { ko: 근데 만든 사람도 할 일 미룸, en: The developer still procrastinates }
+    pause: 0.9
+    narration:
+      ko: 참고로 만든 사람도 할 일은 미룸.
+      en: Fun fact. The developer still procrastinates.
+
+  - id: cli
+    type: terminal
+    priority: 3
+    title: zsh — tasklet
+    prompt: "~/tasklet $"
+    vhs: true
+    steps:
+      - cmd: tasklet stats
+        exec: { ko: node stats.mjs --ko, en: node stats.mjs }
+    narration:
+      ko: 터미널파를 위한 CLI도 있음.
+      en: And yes, terminal people, there's a CLI.
+
+  - id: outro
+    type: card
+    priority: 8
+    align: center
+    chapter: false
+    title: Tasklet
+    subtitle: { ko: "무료 · 오픈소스 · tasklet.example", en: "Free · open source · tasklet.example" }
+    narration:
+      short:
+        ko: 태스클릿. 일단 깔아 봐.
+        en: Tasklet. Go try it.
+      medium:
+        ko: 태스클릿. 공짜고 오픈소스야. 할 일 미루기 전에 일단 깔아 봐.
+        en: Tasklet. Free, open source. Install it before you procrastinate on that too.

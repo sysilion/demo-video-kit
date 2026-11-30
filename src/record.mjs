@@ -24,6 +24,7 @@ function themeVars(theme) {
   if (theme.foreground) v["--ink"] = theme.foreground;
   if (theme.font) v["--font"] = theme.font, v["--dvk-font"] = theme.font;
   if (theme.mono) v["--mono"] = theme.mono;
+  if (theme.mark) v["--mark"] = theme.mark;
   return v;
 }
 const DEFAULT_ACCENT = { dark: "#a78bfa", light: "#6d28d9", midnight: "#60a5fa", sunset: "#fb923c" };
@@ -252,17 +253,41 @@ export async function runActions(page, scene, ctx) {
     if (ctx.snap) ctx.snap(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
   }
 }
+// seconds from scene start at which a pop appears
+export const popTime = (p, cues = []) => (p.cue != null ? (cues[p.cue]?.start ?? 0) + (p.delay ?? 0.15) : p.at ?? 0);
+
+// Overlay chrome for a scene (news headline/ticker, CRT scanlines/tint, meme top bar), or null.
+export function chromeFor(scene, sb, { offset = 0 } = {}) {
+  const c = scene.chrome || {};
+  const any = c.headline || c.ticker || c.scanlines || c.tint || c.memeBars;
+  if (!any && !scene.look) return null;
+  const scenes = sb.scenes || [];
+  const idx = scenes.findIndex((s) => s.id === scene.id);
+  // the headline carries the latest chapter forward, like a news lower bar
+  let chapter = null;
+  for (let i = idx; i >= 0; i--) {
+    if (scenes[i].chapter === false && i === idx) break;   // chapter: false → use the scene's own title
+    if (typeof scenes[i].chapter === "string") { chapter = scenes[i].chapter; break; }
+  }
+  const headlineText = scene.headline ?? chapter ?? (typeof scene.title === "string" ? scene.title.replace(/\*\*|\*|`/g, "") : null) ?? sb.title;
+  const tickerItems = sb.ticker ?? [...new Set(scenes.flatMap((s) => [typeof s.chapter === "string" ? s.chapter : null,
+    s.type === "card" && typeof s.title === "string" && s.title !== sb.title ? s.title.replace(/\*\*|\*|`/g, "") : null]).filter(Boolean))];
+  // meme top bar: the scene's own chapter only, and never over a live page unless asked (`top:`)
+  const top = scene.top ?? (["card", "punchline", "browser"].includes(scene.type) || typeof scene.chapter !== "string" ? null : scene.chapter);
+  return { ...c, look: scene.look || "", headlineText, tickerItems, tickerOffset: offset, top, stage: scene.type !== "browser",
+    tickerTag: c.tickerTag ?? (sb.lang?.startsWith("ko") ? "업데이트" : "LATEST") };
+}
 const selOf = (v) => (v && typeof v === "object" && v.text ? v.text : v);
 
 /**
  * Record one scene.
  * @returns {{ concat: string, actionsEnd: number, duration: number, text: string }}
  */
-export async function recordScene(browser, scene, sb, { cues, audio, dir, scale = 1, warn = console.warn, resolveUrl, termSteps }) {
+export async function recordScene(browser, scene, sb, { cues, audio, dir, scale = 1, warn = console.warn, resolveUrl, termSteps, offset = 0 }) {
   const W = sb.video.width, H = sb.video.height;
   mkdirp(dir);
   fs.rmSync(dir, { recursive: true, force: true }); mkdirp(dir);
-  const set = await setupScene(browser, scene, sb, { resolveUrl, audio, termSteps });
+  const set = await setupScene(browser, scene, sb, { resolveUrl, audio, termSteps, offset });
   const { ctx, page } = set;
   scene = set.scene;
   const texts = [];
@@ -304,11 +329,17 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   } else {
     action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
   }
+  // keyword pop-ups and reaction stickers, timed to narration cues
+  const pops = Promise.all((scene.pops || []).map(async (p) => {
+    const at = popTime(p, cues);
+    await sleep(Math.max(0, at - clock()) * 1000);
+    await page.evaluate(([p, st]) => window.__dvk.pop(p, st), [p, scene.popStyle || {}]).catch(() => {});
+  }));
   const fixed = scene.duration;
-  await Promise.all([action, sleep((fixed ?? 0) * 1000)]);
+  await Promise.all([action, pops, sleep((fixed ?? 0) * 1000)]);
   const actionsEnd = clock();
   const hold = scene.hold ?? sb.timing.hold;
-  const want = fixed != null ? Math.max(fixed, audio) : Math.max(audio + hold, actionsEnd + Math.min(hold, 0.3), 2);
+  const want = fixed != null ? Math.max(fixed, audio) : Math.max(audio + hold, actionsEnd + Math.min(hold, 0.3), scene.min ?? 2);
   const rest = want - clock();
   if (rest > 0) await sleep(rest * 1000);
   await lowerThird.catch(() => {});
@@ -354,7 +385,7 @@ function dedupeBoxes(boxes) {
 
 // Opens a scene off-camera: a browser page (cookies, CSS, zoom, setup JS, mask) or the built-in
 // stage (cards, terminal, code, image). With `watch`, collects console errors and failed requests.
-export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, termSteps, viewport, watch = false, still = false } = {}) {
+export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, termSteps, viewport, watch = false, still = false, offset = 0 } = {}) {
   const W = sb.video.width, H = sb.video.height;
   const ctx = await browser.newContext({ viewport: viewport || { width: W, height: H }, deviceScaleFactor: 1,
     colorScheme: sb.theme.preset === "light" ? "light" : "dark",
@@ -396,7 +427,7 @@ export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, te
     await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
     if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
     const opts = { duration: audio, steps: termSteps, pauseScale: scene.pauseScale ?? 1, stepLabel: sb.lang.startsWith("ko") ? "단계" : "Step",
-      motionVars: motionVars(scene.motion || sb.motion, sb.video.fps) };
+      motionVars: motionVars(scene.motion || sb.motion, sb.video.fps), look: scene.look || "" };
     if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
     if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
     await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
@@ -404,6 +435,8 @@ export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, te
   // easing presets for the overlay too (cursor, highlights, zoom), also on real web pages
   const mv = motionVars(scene.motion || sb.motion, sb.video.fps);
   await page.evaluate((v) => window.__dvk.theme(v), { ...vars, "--ease-expo": mv["--ease-expo"], "--ease-spring": mv["--ease-spring"], "--ease-cam": mv["--ease-cam"] });
+  const chrome = chromeFor(scene, sb, { offset });
+  if (chrome) await page.evaluate((c) => window.__dvk.chrome(c), chrome);
   const mask = [...(sb.mask || []), ...(scene.mask || [])];
   if (mask.length) await page.evaluate((m) => window.__dvk.mask(m), mask);
   await page.evaluate(() => document.fonts?.ready);

@@ -18,9 +18,12 @@ dvk applies these to cards, code, terminal and image scenes, and to the overlay:
    - a vignette
 
    Tune them per style with `motion.background: {drift, grade, grain, vignette}`. Use `grain: 0` for UI-heavy screenshots that must stay crisp.
+
+   **Exception:** the `flat` look (`dev-explainer-kr`) is deliberately a plain, still canvas. There the motion lives in the foreground: elements pop in with the spring, keywords bounce, and cuts come every 2–4 s. Don't use it for slow, ambient pieces.
 5. **Stills never sit dead.** Cards push in slowly (`stillZoom`, 1.02–1.07 over the scene), and images get a Ken Burns zoom.
 6. **Highlights pop with the spring.** Overlays enter with expo, and camera zooms use in-out so they don't jolt.
-7. **Timing comes from narration.** Pace actions with `cue:`. Leave 0.3–1.0s of hold after the last line, and keep transitions between 0.25s (promo/shorts) and 0.6s (tutorial).
+7. **One allowed linear move:** a news ticker scrolls at constant speed (`news-brief`). Everything else eases.
+8. **Timing comes from narration.** Pace actions with `cue:`. Leave 0.3–1.0s of hold after the last line, and keep transitions between 0.25s (promo/shorts) and 0.6s (tutorial).
 
 Per style, in `motion:`:
 
@@ -31,5 +34,11 @@ Per style, in `motion:`:
 | promo | spring | 5f | .08 | .45 | 1.07 |
 | tutorial | expo | 6f | .02 | .15 | 1.02 |
 | shorts | spring | 3f | .06 | .35 | 1.06 |
+| dev-explainer-kr | spring | 3f | 0 (flat) | 0 | 1.00 |
+| whiteboard | quint | 5f | .025 | .06 | 1.02 |
+| keynote | quint | 6f | 0 | .12 | 1.015 |
+| news-brief | expo | 3f | .02 | .20 | 1.02 |
+| retro-terminal | quint | 4f | .08 | .60 | 1.00 |
+| meme-shorts | spring | 3f | .05 | .35 | 1.06 |
 
 Override per storyboard or per scene, for example: `motion: { ease: spring, stagger: 5, background: { grain: 0 } }`.

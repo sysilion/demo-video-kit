@@ -11,22 +11,50 @@
 
 Picks:
 
-- Korean: `ko-KR-SunHiNeural` (bright, female; good default) or `ko-KR-InJoonNeural` (calm, male)
-- English: `en-US-AndrewNeural` (warm, male), `en-US-AriaNeural` (clear, female), `en-US-EmmaNeural` (friendly; good for shorts), `en-US-BrianNeural` (developer content)
+- Korean: `ko-KR-SunHiNeural` (bright, female; good default), `ko-KR-InJoonNeural` (calm, male) or `ko-KR-HyunsuMultilingualNeural` (lively, male; used by `dev-explainer-kr`)
+- English: `en-US-AndrewNeural` (warm, male), `en-US-AriaNeural` (clear, female), `en-US-EmmaNeural` (friendly; good for shorts), `en-US-BrianNeural` (developer content), `en-US-AvaNeural` (expressive; whiteboard), `en-US-ChristopherNeural` (news read)
 
 Rate: `rate: "+5%"`. Stay between -10% and +15%. The length planner can raise it by up to 15%.
 
 ## Styles
 
-| style | use for | look and pacing |
-|---|---|---|
-| `clean` | SaaS, landing pages, internal demos | light, centered cards, 0.55s fades, normal speech |
-| `dev` | CLIs, APIs, developer tools | midnight theme, monospace, fade through black, +5% speech |
-| `promo` | launches, social posts, ads | sunset colors, kinetic titles, 0.28s slide cuts, +10% speech, louder music |
-| `tutorial` | how-tos, onboarding | light, "Step N" badges, captions stay up, -6% speech, longer holds |
-| `shorts` | YouTube Shorts, Reels, TikTok | recorded at 1080×1920, big captions, quick slides, +12% speech |
+### Which style when
 
-Override any field in the storyboard (`theme: {accent: "#e11d48"}`) or per scene (`style: promo`). Custom presets go in a `styles.yaml` file with `extends:`. Compare styles cheaply with `dvk preview <scene> --style promo`.
+| you are making | pick | why |
+|---|---|---|
+| a SaaS or landing-page walkthrough, an internal demo | `clean` | neutral and calm; nothing distracts from the product |
+| a CLI, API or devtool demo for developers | `dev` | dark, monospace, terminal-friendly |
+| a launch teaser or ad | `promo` | bold kinetic titles, fast slides, louder music |
+| a how-to or onboarding | `tutorial` | numbered steps, captions stay up, slower |
+| a Korean dev explainer with jokes, "X in 30 seconds" | `dev-explainer-kr` | flat canvas, keyword pops, highlighter, punchlines, SFX, fast casual narration |
+| a concept explainer (architecture, "how X works") | `whiteboard` | hand-drawn look; diagrams draw themselves in |
+| a product reveal, a keynote-style announcement | `keynote` | large quiet type, slow fades, centred product shots |
+| a changelog, release notes, a weekly update | `news-brief` | headline bar and ticker, short factual lines |
+| a fun CLI or terminal tool, a retro brand | `retro-terminal` | green phosphor CRT, scanlines, typewriter titles |
+| a meme-y Shorts, Reels or TikTok cut | `meme-shorts` | 9:16, top bar plus outlined captions, zoom punches, emoji reactions |
+| a short-form cut that should look like the product | `shorts` | 9:16 and fast, without the meme styling |
+
+Rules of thumb: pick by **audience and tone** first, then by content. A diagram-heavy piece works in `whiteboard` or `dev-explainer-kr`. A real product UI looks best in `clean`, `keynote` (inset as a product shot) or `dev`. Jokes need `punchline` scenes and short lines, so use `dev-explainer-kr` or `meme-shorts`, and for Korean narration follow [narration-casual-ko.md](narration-casual-ko.md).
+
+### What each one does
+
+| style | look and pacing | voice (en / ko), rate |
+|---|---|---|
+| `clean` | light, centered cards, 0.55s fades | Aria / SunHi, ×1.00 |
+| `dev` | midnight theme, monospace, fade through black | Brian / InJoon, ×1.05 |
+| `promo` | sunset colors, kinetic titles, 0.28s slide cuts, louder music | Andrew / InJoon, ×1.10 |
+| `tutorial` | light, "Step N" badges, captions stay up, longer holds | Jenny / SunHi, ×0.94 |
+| `shorts` | recorded at 1080×1920, big captions, quick slides | Emma / SunHi, ×1.12 |
+| `dev-explainer-kr` | flat cream canvas (no gradient/grain), heavy type, `*accent*` as a marker band, 0.16s quick slides, spring pop-ins, `pops:` bounce, code `mark:` highlighter, pop/whoosh/ding SFX, 0.25s holds | Brian / **Hyunsu**, ×1.14 |
+| `whiteboard` | off-white board, marker colours, hand font, title underline drawn in, diagram boxes stroked in, ✓ bullets, browser pages pinned at 86%, wipe transitions | Ava / SunHi, ×1.00 |
+| `keynote` | black (or `theme: {preset: light}` near-white), large light-weight type, 1.0s fades through black, 1.6s entrances, browser pages centred at 80% | Andrew / InJoon, ×0.96 |
+| `news-brief` | navy desk, red label, headline bar with the current chapter, scrolling ticker (`ticker:` items), captions lifted above it, slide-up cuts, soft blip SFX | Christopher / InJoon, ×1.06 |
+| `retro-terminal` | green phosphor, glow, scanlines and flicker, typewriter titles, green-tinted browser pages, vhs `Homebrew` theme, pixelize transitions | Brian / InJoon, ×1.00 |
+| `meme-shorts` | 1080×1920, black top bar with the chapter, outlined white captions, spring pops with zoom punch, emoji stickers, zoom-in cuts, SFX | Emma / SunHi, ×1.14 |
+
+Sound effects (`sfx:`) are synthesized with ffmpeg at build time, so no audio files ship with the kit. They are: `pop`, `whoosh`, `ding`, `blip` and `click`. Turn them off with `sfx: false`, per scene with `sfx: false`, or per pop with `{sfx: false}`.
+
+Override any field in the storyboard (`theme: {accent: "#e11d48"}`, `look: whiteboard`, `sfx: false`) or per scene (`style: promo`, `chrome: false`). Custom presets go in a `styles.yaml` file with `extends:`. Compare styles cheaply with `dvk preview <scene> --style promo`.
 
 For `shorts`, browser pages render at a phone-like 1080-wide viewport, so check that the target site is responsive. Otherwise keep the 16:9 recording and output `9x16` with `fit: blur`.
 

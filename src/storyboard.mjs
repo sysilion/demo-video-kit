@@ -7,7 +7,7 @@ import { deepMerge, isObj, loadCustomStyles, resolveStyle, styleDefaults } from 
 import { parseLength, VARIANTS } from "./planner.mjs";
 import { normalizeSteps } from "./setup.mjs";
 
-export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code"];
+export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code", "punchline", "diagram"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
   "spotlight", "zoom", "unzoom", "lowerThird", "clear", "cue", "pause", "eval", "select"];
 export const FORMATS = { "16x9": [16, 9], "9x16": [9, 16], "1x1": [1, 1], "4x5": [4, 5] };
@@ -80,7 +80,7 @@ export function rateMul(r) {
   return n > 0 && n <= 3 ? n : 1;
 }
 
-const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion"];
+const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion", "chrome", "sfx", "frame", "pops", "vhs"];
 
 export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length } = {}) {
   if (!raw || typeof raw !== "object") throw new StoryboardError("storyboard is empty");
@@ -100,6 +100,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   const defs = styleDefaults(st);
   const sb = { ...sb0 };
   for (const k of STYLE_KEYS) if (defs[k] !== undefined && sb0[k] !== false) sb[k] = deepMerge(defs[k], isObj(sb0[k]) ? sb0[k] : undefined);
+  sb.look = sb0.look ?? defs.look ?? null;
+  if (sb0.sfx === false) sb.sfx = null;
   const strTr = (t) => (typeof t === "string" && t !== "none" ? { type: t } : t);
   if (defs.transition && sb0.transition !== false && sb0.transition !== "none") sb.transition = deepMerge(defs.transition, strTr(sb0.transition));
 
@@ -135,7 +137,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   const scenes = sb.scenes.map((s, i) => {
     const where = `scene #${i + 1}${s?.id ? ` (${s.id})` : ""}`;
     if (!s || typeof s !== "object") throw new StoryboardError(`${where}: must be a mapping`);
-    const type = s.type || (s.url || s.actions ? "browser" : s.steps ? "terminal" : s.code || s.file ? "code" : "card");
+    const type = s.type || (s.url || s.actions ? "browser" : s.steps ? "terminal" : s.code || s.file ? "code" : s.nodes ? "diagram" : "card");
     if (!SCENE_TYPES.includes(type)) throw new StoryboardError(`${where}: unknown type "${type}" (use ${SCENE_TYPES.join(", ")})`);
     const id = String(s.id || `${type}${i + 1}`);
     if (!/^[\w-]+$/.test(id)) throw new StoryboardError(`${where}: id must be letters, digits, - or _`);
@@ -165,7 +167,14 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
       cursor: deepMerge(deepMerge(sb.cursor || {}, sst.cursor || {}), s.cursor || {}),
       zoomStyle: deepMerge(deepMerge(sb.zoom || {}, sst.zoom || {}), {}),
       theme: deepMerge(sst.theme || {}, s.theme || {}),
-      motion: deepMerge(deepMerge(sb.motion || {}, sst.motion || {}), s.motion || {}) };
+      motion: deepMerge(deepMerge(sb.motion || {}, sst.motion || {}), s.motion || {}),
+      look: s.look ?? sst.look ?? sb.look ?? null,
+      chrome: pickLabel(deepMerge(deepMerge(sb.chrome || {}, sst.chrome || {}), isObj(s.chrome) ? s.chrome : {}), lang, s.chrome === false),
+      frame: s.frame === false ? null : deepMerge(deepMerge(sb.frame || {}, sst.frame || {}), isObj(s.frame) ? s.frame : {}),
+      popStyle: deepMerge(deepMerge(sb.pops || {}, sst.pops || {}), {}),
+      pops: normalizePops(s.pops, where) };
+    if (scene.frame && !Object.keys(scene.frame).length) scene.frame = null;
+    if (type === "punchline") { if (s.hold === undefined) scene.hold = s.pause ?? 0.9; if (s.min === undefined) scene.min = 1.2; }
     if (s.zoom !== undefined && s.type !== "browser") scene.zoomStyle = deepMerge(scene.zoomStyle, s.zoom);
     if (sst.transition && s.transition === undefined) s.transition = sst.transition;
     scene.transition = s.transition === undefined ? tr
@@ -186,6 +195,9 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     length: parseLengthSafe(length ?? sb0.length),
     lengthOpts: isObj(sb0.length) ? sb0.length : {},
     card: sb.card || {}, cursor: sb.cursor || {}, zoom: sb.zoom || {}, motion: sb.motion || {},
+    look: sb.look, chrome: pickLabel(sb.chrome || {}, lang), frame: sb.frame || null, pops: sb.pops || {}, vhsStyle: sb.vhs || null,
+    sfx: sb.sfx && sb.sfx !== false ? sb.sfx : null,
+    ticker: Array.isArray(sb.ticker) ? sb.ticker.map(String) : typeof sb.ticker === "string" ? [sb.ticker] : null,
     captions: { burn: true, srt: true, vtt: true, maxChars: lang.startsWith("ko") || lang.startsWith("ja") || lang.startsWith("zh") ? 36 : 44,
       position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}) },
     music: sb.music ? { volume: st.music?.volume ?? 0.18, ratio: st.music?.ratio, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music) } : null,
@@ -225,6 +237,31 @@ function validateScene(s, where, resolve) {
       });
       break;
     case "image": need("src"); s.src = resolve(s.src); break;
+    case "punchline":
+      if (!s.text && !s.emoji) throw new StoryboardError(`${where}: punchline needs \`text\` (and optionally \`emoji\`)`);
+      break;
+    case "diagram": {
+      if (!Array.isArray(s.nodes) || !s.nodes.length) throw new StoryboardError(`${where}: diagram needs a non-empty \`nodes:\` list`);
+      s.nodes = s.nodes.map((n, k) => {
+        const node = typeof n === "string" ? { label: n } : { ...n };
+        if (!node.label) throw new StoryboardError(`${where} node #${k + 1}: needs label`);
+        node.id = String(node.id ?? slug(node.label));
+        return node;
+      });
+      const ids = new Set(s.nodes.map((n) => n.id));
+      s.edges = (s.edges || []).map((e, k) => {
+        let edge = e;
+        if (typeof e === "string") {
+          const m = /^\s*(.+?)\s*->\s*(.+?)\s*(?::\s*(.*))?$/.exec(e);
+          if (!m) throw new StoryboardError(`${where} edge #${k + 1}: use "a -> b" or {from, to}`);
+          edge = { from: m[1], to: m[2], label: m[3] };
+        }
+        for (const end of ["from", "to"]) if (!ids.has(String(edge[end])))
+          throw new StoryboardError(`${where} edge #${k + 1}: unknown node "${edge[end]}" (have: ${[...ids].join(", ")})`);
+        return { ...edge, from: String(edge.from), to: String(edge.to) };
+      });
+      break;
+    }
     case "video": need("src"); s.src = resolve(s.src); break;
     case "code":
       if (!s.code && !s.file) throw new StoryboardError(`${where}: code scene needs \`code\` or \`file\``);
@@ -255,6 +292,26 @@ function wrapSteps(f) {
 
 function parseLengthSafe(v) {
   try { return parseLength(isObj(v) ? v.target : v); } catch (e) { throw new StoryboardError(e.message); }
+}
+
+// keyword pop-ups: [{text | emoji, cue | at, pos, hold, punch}]
+export function normalizePops(pops, where = "scene") {
+  if (pops == null) return [];
+  if (!Array.isArray(pops)) throw new StoryboardError(`${where}: pops must be a list`);
+  return pops.map((p, k) => {
+    const pop = typeof p === "string" ? { text: p } : { ...p };
+    if (!pop.text && !pop.emoji) throw new StoryboardError(`${where} pop #${k + 1}: needs text or emoji`);
+    if (pop.cue == null && pop.at == null) pop.at = 0.3 + k * 0.8;
+    return pop;
+  });
+}
+
+// chrome.label may be a language map ({en, ko}); off → {}
+function pickLabel(chrome, lang, off = false) {
+  if (off || !chrome) return {};
+  const out = { ...chrome };
+  if (isObj(out.label)) out.label = out.label[lang] ?? out.label[lang.slice(0, 2)] ?? out.label.en ?? Object.values(out.label)[0];
+  return out;
 }
 
 export const slug = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "demo";

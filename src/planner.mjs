@@ -250,6 +250,15 @@ export function estimateActions(scene, cueStarts = [], { pauseScale = 1, cursorS
       t += String(st.cmd || "").length * (scene.typeDelay ?? 42) / 1000 + lines * ld + p * pauseScale;
       pauses += p;
     }
+  } else if (scene.type === "diagram") {
+    const items = (scene.nodes?.length || 0) + (scene.edges?.length || 0);
+    const cued = [...(scene.nodes || []), ...(scene.edges || [])].some((x) => x.cue != null || x.at != null);
+    if (!cued && cueStarts.length < 2) t = 0.4 + items * 0.55;
+    else if (!cued) t = cueStarts[cueStarts.length - 1] + 0.5;
+    for (const x of [...(scene.nodes || []), ...(scene.edges || [])]) { atCue(x.cue); if (x.at != null) t = Math.max(t, x.at); }
+    t += 0.8;
+  } else if (scene.type === "punchline") {
+    t = 0.6;
   } else if (scene.type === "card" && scene.bullets) {
     t = 1.1 + scene.bullets.length * 0.55;
   } else if (scene.type === "code") {
