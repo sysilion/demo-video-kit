@@ -97,7 +97,7 @@ async function moveTo(page, loc, state) {
   const to = { x: b.x + b.width / 2 + (Math.random() - 0.5) * Math.min(10, b.width / 4), y: b.y + b.height / 2 };
   const from = state.mouse;
   const dist = Math.hypot(to.x - from.x, to.y - from.y);
-  await glide(page, from, to, Math.min(1100, 350 + dist * 0.45));
+  await glide(page, from, to, Math.min(1100, 350 + dist * 0.45) / (state.cursorSpeed || 1));
   state.mouse = to;
   return to;
 }
@@ -105,6 +105,8 @@ async function moveTo(page, loc, state) {
 // Runs storyboard actions. `clock()` = seconds since scene start, `cues` = narration windows.
 async function runActions(page, scene, ctx) {
   const { cues, clock, state } = ctx;
+  const ps = scene.pauseScale ?? 1;   // the length planner may shorten waits
+  const zs = scene.zoomStyle || {};
   const waitUntil = async (sec) => { const d = sec - clock(); if (d > 0) await sleep(d * 1000); };
   for (const a of scene.actions) {
     if (a.cue != null && a.verb !== "cue") await waitUntil(cues[a.cue]?.start ?? 0);
@@ -148,7 +150,7 @@ async function runActions(page, scene, ctx) {
       case "wait":
       case "pause": {
         const v = a[a.verb];
-        if (typeof v === "number") await sleep(ms(v, 0));
+        if (typeof v === "number") await sleep(ms(v, 0) * ps);
         else if (v && typeof v === "object" && v.text) await page.getByText(v.text).first().waitFor({ timeout: ms(v.timeout, 60000) });
         else if (v && typeof v === "object" && v.selector) await page.locator(v.selector).first().waitFor({ timeout: ms(v.timeout, 60000) });
         else if (typeof v === "string") await page.locator(v).first().waitFor({ timeout: 60000 });
@@ -181,7 +183,7 @@ async function runActions(page, scene, ctx) {
       case "highlight": {
         const ok = await page.evaluate(([s, o]) => window.__dvk.highlight(s, o), [selOf(a.highlight), { label: a.label, pad: a.pad }]);
         if (!ok) ctx.warn(`highlight: no element for ${JSON.stringify(a.highlight)}`);
-        await sleep(ms(a.hold, 0));
+        await sleep(ms(a.hold, 0) * ps);
         if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
         break;
       }
@@ -189,20 +191,21 @@ async function runActions(page, scene, ctx) {
         if (a.spotlight === false || a.spotlight === "off") { await page.evaluate(() => window.__dvk.clearMarks()); break; }
         const ok = await page.evaluate(([s, o]) => window.__dvk.spotlight(s, o), [selOf(a.spotlight), { pad: a.pad }]);
         if (!ok) ctx.warn(`spotlight: no element for ${JSON.stringify(a.spotlight)}`);
-        await sleep(ms(a.hold, 0));
+        await sleep(ms(a.hold, 0) * ps);
         if (a.hold) await page.evaluate(() => window.__dvk.clearMarks());
         break;
       }
       case "zoom": {
         const z = a.zoom;
-        if (z === false || z === "out" || z === 1) { await page.evaluate((o) => window.__dvk.unzoom(o), { ms: a.ms ?? 800 }); await sleep(a.ms ?? 800); break; }
+        const zms = a.ms ?? zs.ms ?? 900;
+        if (z === false || z === "out" || z === 1) { await page.evaluate((o) => window.__dvk.unzoom(o), { ms: zms }); await sleep(zms); break; }
         const tgt = Array.isArray(z) ? z : selOf(typeof z === "object" && !Array.isArray(z) ? z.target ?? z : z);
-        const ok = await page.evaluate(([t, o]) => window.__dvk.zoomTo(t, o), [tgt, { scale: a.scale ?? z.scale ?? 1.8, ms: a.ms ?? 900 }]);
+        const ok = await page.evaluate(([t, o]) => window.__dvk.zoomTo(t, o), [tgt, { scale: a.scale ?? z.scale ?? zs.scale ?? 1.8, ms: zms }]);
         if (!ok) ctx.warn(`zoom: no element for ${JSON.stringify(z)}`);
-        await sleep((a.ms ?? 900) + 100);
+        await sleep(zms + 100);
         break;
       }
-      case "unzoom": await page.evaluate((o) => window.__dvk.unzoom(o), { ms: a.ms ?? 800 }); await sleep(a.ms ?? 800); break;
+      case "unzoom": { const zms = a.ms ?? zs.ms ?? 800; await page.evaluate((o) => window.__dvk.unzoom(o), { ms: zms }); await sleep(zms); break; }
       case "lowerThird": {
         const l = a.lowerThird;
         if (!l) await page.evaluate(() => window.__dvk.lowerThird(""));
@@ -235,9 +238,11 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   await ctx.addInitScript({ path: path.join(HERE, "stage", "overlay.js") });
   const page = await ctx.newPage();
   const texts = [];
-  const preset = THEMES.includes(sb.theme.preset) ? sb.theme.preset : "dark";
+  const tp = scene.theme?.preset ?? sb.theme.preset;
+  const preset = THEMES.includes(tp) ? tp : "dark";
   const vars = { "--dvk-accent": DEFAULT_ACCENT[preset], ...themeVars(sb.theme), ...themeVars(scene.theme || {}) };
-  const state = { mouse: { x: W * 0.62, y: H * 0.7 } };
+  const state = { mouse: { x: W * 0.62, y: H * 0.7 }, cursorSpeed: scene.cursor?.speed ?? 1 };
+  if (scene.cursor?.size) vars["--dvk-cursor-scale"] = String(scene.cursor.size);
 
   // 1) set the scene up off-camera
   if (scene.type === "browser") {
@@ -249,7 +254,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
     await page.goto(pathToFileURL(path.join(HERE, "stage", "stage.html")).href);
     await page.evaluate((p) => document.documentElement.setAttribute("data-theme", p), preset);
     if (scene.type === "code") await page.addScriptTag({ content: `(function(){var module={exports:{}};var exports=module.exports;\n${bundleHljs()}\nwindow.hljs=module.exports;})();` });
-    const opts = { duration: audio, steps: termSteps };
+    const opts = { duration: audio, steps: termSteps, pauseScale: scene.pauseScale ?? 1, stepLabel: sb.lang.startsWith("ko") ? "단계" : "Step" };
     if (scene.type === "image") opts.src = pathToFileURL(scene.src).href;
     if (scene.type === "card" && scene.logo) scene = { ...scene, logo: pathToFileURL(path.resolve(sb.baseDir, scene.logo)).href };
     await page.evaluate(([s, o]) => window.__stage(s, o), [scene, opts]);
@@ -269,6 +274,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   const clock = () => Date.now() / 1000 - t0;
   const badge = scene.badge ?? sb.badge;
   if (badge) await page.evaluate((b) => window.__dvk.badge(b), badge);
+  if (scene.step && scene.type !== "card") await page.evaluate(([n, t]) => window.__dvk.step(n, t), [scene.step, typeof scene.chapter === "string" ? scene.chapter : ""]);
   const lt = scene.lowerThird;
   const lowerThird = lt ? (async () => {
     await sleep((lt.at ?? 0.6) * 1000);
@@ -281,7 +287,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   if (scene.type === "browser") {
     action = runActions(page, scene, { cues, clock, state, warn, url: resolveUrl, snap: (t) => texts.push(t) });
   } else {
-    action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps }]);
+    action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
   }
   const fixed = scene.duration;
   await Promise.all([action, sleep((fixed ?? 0) * 1000)]);

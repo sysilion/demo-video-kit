@@ -8,16 +8,19 @@ import { filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
 
 const X264 = (fast) => ["-c:v", "libx264", "-preset", fast ? "veryfast" : "medium", "-crf", fast ? "24" : "18", "-pix_fmt", "yuv420p"];
 
-export async function encodeFrames(concat, out, { width, height, fps, duration, fast }) {
+// pad: extra seconds of frozen last frame (used to land a cut exactly on its target length)
+export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0 }) {
+  const tp = pad > 0.01 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : "";
   await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concat,
-    "-vf", `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p`, "-t", duration.toFixed(3),
+    "-vf", `fps=${fps},scale=${width}:${height}:flags=lanczos,format=yuv420p${tp}`, "-t", (duration + pad).toFixed(3),
     ...X264(fast), "-r", String(fps), "-an", out]);
   return out;
 }
 
 // A video-clip scene: fit the clip into the frame over a blurred copy of itself; freeze the
 // last frame if narration runs longer than the clip.
-export async function encodeClip(scene, out, { width, height, fps, duration, fast }) {
+export async function encodeClip(scene, out, { width, height, fps, duration, fast, pad = 0 }) {
+  duration += pad;
   const ss = scene.start ? ["-ss", String(scene.start)] : [];
   await run("ffmpeg", ["-y", "-v", "error", ...ss, "-i", scene.src, "-filter_complex",
     `[0:v]fps=${fps},split[a][b];[a]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=30:2,eq=brightness=-0.1[bg];` +
@@ -77,32 +80,46 @@ export async function mixAudio(lines, total, out, { music, workDir }) {
 
 export function formatSize(name, base) {
   const [a, b] = FORMATS[name];
-  if (name === "16x9") return { w: base.width, h: base.height };
-  const long = Math.max(base.width, base.height); // 1920
-  const short = Math.min(base.width, base.height); // 1080
-  if (a < b) return { w: short, h: even(short * b / a) };
+  const long = Math.max(base.width, base.height), short = Math.min(base.width, base.height); // 1920, 1080
+  if (a > b) return { w: long, h: even(long * b / a) };
   if (a === b) return { w: short, h: short };
-  return { w: long, h: even(long * b / a) };
+  return { w: short, h: even(short * b / a) };
 }
 const even = (x) => Math.round(x / 2) * 2;
 
-// Layout of the master (16:9) inside another aspect ratio.
+// The aspect name of the recorded master (16x9 normally, 9x16 for vertical-first styles).
+export function masterAspect(base) {
+  const r = base.width / base.height;
+  let best = "16x9", err = Infinity;
+  for (const [k, [a, b]] of Object.entries(FORMATS)) { const e = Math.abs(a / b - r); if (e < err) { err = e; best = k; } }
+  return best;
+}
+
+// How the master is placed inside another output size.
 export function layoutFor(fmt, size, base) {
-  if (fmt.aspect === "16x9" && size.w === base.width) return { filter: null, captionBottom: Math.round(size.h * 0.05) };
+  const ar = size.w / size.h, B = base.width / base.height;
+  const vertical = size.h > size.w;
+  if (Math.abs(ar - B) < 0.01) {
+    return { filter: size.w === base.width ? null : `scale=${size.w}:${size.h}:flags=lanczos`, captionBottom: Math.round(size.h * (vertical ? 0.13 : 0.05)) };
+  }
   const fit = fmt.fit || "blur";
   if (fit === "crop") {
     const focus = fmt.focus ?? 0.5;
-    const cw = Math.min(base.width, even(base.height * size.w / size.h));
-    return { filter: `crop=${cw}:${base.height}:${Math.round((base.width - cw) * focus)}:0,scale=${size.w}:${size.h}:flags=lanczos`,
-      captionBottom: Math.round(size.h * 0.12) };
+    let cw = base.width, ch = base.height;
+    if (ar < B) cw = Math.min(base.width, even(base.height * ar)); else ch = Math.min(base.height, even(base.width / ar));
+    return { filter: `crop=${cw}:${ch}:${Math.round((base.width - cw) * focus)}:${Math.round((base.height - ch) * (fmt.focusY ?? 0.5))},scale=${size.w}:${size.h}:flags=lanczos`,
+      captionBottom: Math.round(size.h * (vertical ? 0.12 : 0.06)) };
   }
-  // blur: full frame fitted to width, blurred fill above and below; captions sit below the video
-  const fh = even(base.height * size.w / base.width);
-  const y = Math.round((size.h - fh) / 2 - size.h * 0.05);
+  // blur: whole frame fitted inside, blurred copy fills the rest; captions go under the video when there is room
+  let fw = size.w, fh = even(size.w / B);
+  if (fh > size.h) { fh = size.h; fw = even(size.h * B); }
+  const x = Math.round((size.w - fw) / 2);
+  const y = Math.max(0, Math.round((size.h - fh) / 2 - (fh < size.h ? size.h * 0.05 : 0)));
+  const below = size.h - (y + fh);
   return {
     filter: `split[a][b];[a]scale=${size.w}:${size.h}:force_original_aspect_ratio=increase,crop=${size.w}:${size.h},boxblur=28:2,eq=brightness=-0.12[bg];` +
-      `[b]scale=${size.w}:${fh}:flags=lanczos[fg];[bg][fg]overlay=0:${y}`,
-    captionBottom: Math.max(Math.round(size.h * 0.06), size.h - (y + fh) - Math.round(size.h * 0.16)),
+      `[b]scale=${fw}:${fh}:flags=lanczos[fg];[bg][fg]overlay=${x}:${y}`,
+    captionBottom: below > size.h * 0.2 ? Math.max(Math.round(size.h * 0.06), below - Math.round(size.h * 0.16)) : Math.round(size.h * 0.06),
   };
 }
 
@@ -111,7 +128,7 @@ export async function renderCaptionPNGs(browser, cues, size, dir, style = {}) {
   mkdirp(dir);
   const ctx = await browser.newContext({ viewport: { width: size.w, height: size.h }, deviceScaleFactor: 1 });
   const page = await ctx.newPage();
-  const fs_ = Math.round(Math.min(size.w, size.h) * (style.scale ?? 1) * (size.w > size.h ? 0.034 : 0.046));
+  const fs_ = Math.round(Math.min(size.w, size.h) * (style.scale ?? 1) * (size.w > size.h ? 0.034 : size.w === size.h ? 0.042 : 0.046));
   await page.setContent(`<html><head><style>
     html,body{margin:0;background:transparent}
     #c{display:inline-block;max-width:${Math.round(size.w * 0.86)}px;padding:${Math.round(fs_ * 0.38)}px ${Math.round(fs_ * 0.8)}px;border-radius:${Math.round(fs_ * 0.4)}px;

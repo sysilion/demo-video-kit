@@ -3,6 +3,8 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { splitSentences } from "./timing.mjs";
+import { deepMerge, isObj, loadCustomStyles, resolveStyle, styleDefaults } from "./styles.mjs";
+import { parseLength, VARIANTS } from "./planner.mjs";
 
 export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
@@ -67,14 +69,38 @@ export function narrationLines(n, dict) {
   });
 }
 
-export function normalize(raw, { baseDir = process.cwd(), lang, file = "" } = {}) {
+// 1.1 | "+10%" | "-5%" → multiplier
+export function rateMul(r) {
+  if (r == null || r === "") return 1;
+  if (typeof r === "number") return r > 0 && r <= 3 ? r : 1;
+  const m = /^([+-]?\d+(?:\.\d+)?)%$/.exec(String(r).trim());
+  if (m) return 1 + parseFloat(m[1]) / 100;
+  const n = parseFloat(r);
+  return n > 0 && n <= 3 ? n : 1;
+}
+
+const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom"];
+
+export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length } = {}) {
   if (!raw || typeof raw !== "object") throw new StoryboardError("storyboard is empty");
   const languages = raw.languages || [raw.lang || "en"];
   const defLang = raw.lang || languages[0];
   lang = lang || defLang;
   if (!languages.includes(lang)) throw new StoryboardError(`language "${lang}" is not in languages: [${languages}]`);
-  const sb = localize(raw, lang, languages, defLang);
+  const sb0 = localize(raw, lang, languages, defLang);
   const resolve = (p) => (p == null ? p : /^[a-z]+:\/\//i.test(p) ? p : path.resolve(baseDir, p));
+
+  // style preset: CLI --style beats storyboard `style:`; explicit storyboard fields beat the preset
+  let custom = {}, st = {};
+  try {
+    custom = { ...loadCustomStyles(sb0.styles, baseDir), ...(styles ? loadCustomStyles(styles, process.cwd()) : {}) };
+    st = resolveStyle(style ?? sb0.style, custom);
+  } catch (e) { throw new StoryboardError(e.message); }
+  const defs = styleDefaults(st);
+  const sb = { ...sb0 };
+  for (const k of STYLE_KEYS) if (defs[k] !== undefined && sb0[k] !== false) sb[k] = deepMerge(defs[k], isObj(sb0[k]) ? sb0[k] : undefined);
+  const strTr = (t) => (typeof t === "string" && t !== "none" ? { type: t } : t);
+  if (defs.transition && sb0.transition !== false && sb0.transition !== "none") sb.transition = deepMerge(defs.transition, strTr(sb0.transition));
 
   const video = { width: 1920, height: 1080, fps: 30, ...(sb.video || {}) };
   const voiceCfg = sb.voice || {};
@@ -83,8 +109,9 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "" } = {}
   if (typeof voiceCfg[lang] === "string") Object.assign(perLang, { voice: voiceCfg[lang] });
   const voice = {
     backend,
-    voice: perLang.voice || voiceCfg.voice || DEFAULT_VOICES[backend]?.[lang.slice(0, 2)] || DEFAULT_VOICES[backend]?.en,
-    rate: perLang.rate ?? voiceCfg.rate,
+    voice: perLang.voice || voiceCfg.voice || st.voice?.[backend]?.[lang.slice(0, 2)] ||
+      DEFAULT_VOICES[backend]?.[lang.slice(0, 2)] || DEFAULT_VOICES[backend]?.en,
+    rate: rateMul(perLang.rate ?? voiceCfg.rate ?? st.voice?.rate),
     pitch: perLang.pitch ?? voiceCfg.pitch,
     fallback: voiceCfg.fallback === undefined ? "say" : voiceCfg.fallback,
     fallbackVoice: perLang.fallbackVoice || DEFAULT_VOICES.say[lang.slice(0, 2)] || "Samantha",
@@ -114,13 +141,31 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "" } = {}
     if (ids.has(id)) throw new StoryboardError(`${where}: duplicate id "${id}"`);
     ids.add(id);
     const dict = { ...globalDict, ...(s.pronounce || {}) };
-    const lines = narrationLines(s.narration, dict);
+    // narration variants {short, medium, long} for the length planner
+    let variants = null;
+    if (isObj(s.narration) && Object.keys(s.narration).length && Object.keys(s.narration).every((k) => VARIANTS.includes(k))) {
+      variants = Object.fromEntries(Object.entries(s.narration).map(([k, v]) => [k, narrationLines(v, dict)]));
+      const counts = new Set(Object.values(variants).map((v) => v.length));
+      const usesCues = JSON.stringify([s.actions, s.steps, s.focus] ?? "").includes('"cue"');
+      if (counts.size > 1 && usesCues) throw new StoryboardError(`${where}: narration variants must have the same number of lines when actions use cue:`);
+    }
+    const lines = variants ? (variants.medium ?? variants.long ?? variants.short) : narrationLines(s.narration, dict);
     if (Array.isArray(s.captions)) {
       if (s.captions.length !== lines.length)
         throw new StoryboardError(`${where}: captions has ${s.captions.length} entries but narration has ${lines.length} lines`);
       s.captions.forEach((c, k) => (lines[k].caption = c));
     } else if (s.captions === false) lines.forEach((l) => (l.caption = null));
-    const scene = { ...s, id, type, index: i, lines, chapter: s.chapter === undefined ? (i === 0 ? s.title || id : undefined) : s.chapter };
+    // per-scene style overrides (name or object) on top of the global style
+    let sst = {};
+    try { sst = s.style ? resolveStyle(s.style, custom) : {}; } catch (e) { throw new StoryboardError(`${where}: ${e.message}`); }
+    const scene = { ...s, id, type, index: i, lines, variants, dict, chapter: s.chapter === undefined ? (i === 0 ? s.title || id : undefined) : s.chapter,
+      priority: s.priority ?? (i === 0 || i === sb.scenes.length - 1 ? 8 : 5), required: !!s.required,
+      card: deepMerge(deepMerge(sb.card || {}, sst.card || {}), s.card || {}),
+      cursor: deepMerge(deepMerge(sb.cursor || {}, sst.cursor || {}), s.cursor || {}),
+      zoomStyle: deepMerge(deepMerge(sb.zoom || {}, sst.zoom || {}), {}),
+      theme: deepMerge(sst.theme || {}, s.theme || {}) };
+    if (s.zoom !== undefined && s.type !== "browser") scene.zoomStyle = deepMerge(scene.zoomStyle, s.zoom);
+    if (sst.transition && s.transition === undefined) s.transition = sst.transition;
     scene.transition = s.transition === undefined ? tr
       : s.transition === "none" || s.transition === false ? { type: "none", duration: 0 }
       : { ...tr, ...(typeof s.transition === "string" ? { type: s.transition } : s.transition) };
@@ -135,9 +180,13 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "" } = {}
     serve: sb.serve ? resolve(sb.serve) : null,
     baseUrl: sb.baseUrl || null,
     timing: { lead: 0.4, gap: 0.35, hold: 0.6, ...(sb.timing || {}) },
+    style: typeof (style ?? sb0.style) === "string" ? (style ?? sb0.style) : (style ?? sb0.style) ? "custom" : null,
+    length: parseLengthSafe(length ?? sb0.length),
+    lengthOpts: isObj(sb0.length) ? sb0.length : {},
+    card: sb.card || {}, cursor: sb.cursor || {}, zoom: sb.zoom || {},
     captions: { burn: true, srt: true, vtt: true, maxChars: lang.startsWith("ko") || lang.startsWith("ja") || lang.startsWith("zh") ? 36 : 44,
       position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}) },
-    music: sb.music ? { volume: 0.18, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music) } : null,
+    music: sb.music ? { volume: st.music?.volume ?? 0.18, ratio: st.music?.ratio, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music) } : null,
     outputs: { formats, thumbnail: outputs.thumbnail ?? {}, gif: outputs.gif ?? {}, chapters: outputs.chapters ?? true, dir: resolve(outputs.dir || "out") },
     check: { secrets: true, ocr: "auto", forbid: [], expect: [], sampleEvery: 1, ...(sb.check || {}) },
     badge: sb.badge,
@@ -190,6 +239,10 @@ export function normalizeAction(a, where) {
     // {type: "text"} types into the focused element
   }
   return { ...a, verb };
+}
+
+function parseLengthSafe(v) {
+  try { return parseLength(isObj(v) ? v.target : v); } catch (e) { throw new StoryboardError(e.message); }
 }
 
 export const slug = (s) => String(s).toLowerCase().normalize("NFKD").replace(/[^\w]+/g, "-").replace(/^-|-$/g, "") || "demo";

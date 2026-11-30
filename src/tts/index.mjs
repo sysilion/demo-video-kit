@@ -23,9 +23,10 @@ function edgeCommand() {
   return edgeCmd;
 }
 
-const pct = (r) => {
+// voice.rate is a multiplier (1.1 = 10% faster); edge-tts wants "+10%"
+export const pct = (r) => {
   if (r == null || r === "") return "+0%";
-  if (typeof r === "number") return `${r >= 0 ? "+" : ""}${Math.round((r - 1) * 100)}%`; // 1.1 -> +10%
+  if (typeof r === "number") { const p = Math.round((r - 1) * 100); return `${p >= 0 ? "+" : ""}${p}%`; }
   return /^[+-]/.test(r) ? r : `+${r}`;
 };
 
@@ -48,8 +49,7 @@ export const backends = {
     if (!has("say")) throw new Error("`say` is macOS only");
     const aiff = tmp + ".aiff";
     let wpm = 180;
-    if (typeof voice.rate === "number") wpm = voice.rate > 20 ? voice.rate : Math.round(180 * voice.rate);
-    else if (typeof voice.rate === "string" && /%$/.test(voice.rate)) wpm = Math.round(180 * (1 + parseFloat(voice.rate) / 100));
+    if (typeof voice.rate === "number") wpm = Math.round(180 * voice.rate);
     await run("say", ["-v", voice.voice, "-r", String(wpm), "-o", aiff, text]);
     return aiff;
   },
@@ -82,7 +82,7 @@ export async function synth(text, voice, cacheDir) {
   const be = backends[voice.backend];
   if (!be) throw new Error(`unknown TTS backend "${voice.backend}" (use ${Object.keys(backends)})`);
   mkdirp(cacheDir);
-  const key = hash(voice.backend, voice.voice, voice.rate, voice.pitch, voice.model, voice.command, text);
+  const key = hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text);
   const wav = path.join(cacheDir, `${key}.wav`);
   if (!fs.existsSync(wav)) {
     const tmp = path.join(cacheDir, `${key}.tmp`);

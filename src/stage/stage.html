@@ -16,8 +16,12 @@ body{background:radial-gradient(1200px 700px at 85% -10%,color-mix(in srgb,var(-
   radial-gradient(900px 600px at -10% 110%,color-mix(in srgb,var(--accent2) 10%,transparent),transparent 60%),var(--bg)}
 .scene{position:absolute;inset:0;padding:6.5vw 8.3vw 11vw;display:flex;flex-direction:column;justify-content:center}
 .kicker{font-size:1.6vw;letter-spacing:.18em;text-transform:uppercase;color:var(--accent);margin-bottom:1.6vw;font-weight:650}
-h1{font-size:6.2vw;line-height:1.05;margin:0 0 1.5vw;font-weight:800;letter-spacing:-.025em}
-h1.md{font-size:4.6vw}
+h1{font-size:calc(6.2vw * var(--title-scale,1));line-height:1.05;margin:0 0 1.5vw;font-weight:800;letter-spacing:-.025em}
+h1.md{font-size:calc(4.6vw * var(--title-scale,1))}
+@media (max-aspect-ratio:1/1){h1{font-size:calc(11vw * var(--title-scale,1))}h1.md{font-size:calc(8.5vw * var(--title-scale,1))}
+  .sub{font-size:4.6vw}.kicker{font-size:3vw}ul.bul li{font-size:4.2vw}.scene{padding:14vh 7vw 26vh}.term pre{font-size:2.6vw}.code pre{font-size:2.9vw}.stagetitle{font-size:5vw}}
+h1.kin .w{display:inline-block;opacity:0;transform:translateY(.35em) scale(.92);filter:blur(6px);animation:pop .55s cubic-bezier(.2,1.4,.3,1) forwards}
+@keyframes pop{to{opacity:1;transform:none;filter:none}}
 .sub{font-size:2.35vw;line-height:1.38;color:var(--mute);margin:0;max-width:80vw}
 .sub b,.sub strong{color:var(--ink)} .sub em{color:var(--accent);font-style:normal}
 ul.bul{list-style:none;padding:0;margin:2.4vw 0 0;display:flex;flex-direction:column;gap:1.1vw}
@@ -71,13 +75,22 @@ const until = async (sec) => sleep(Math.max(0, T0 + sec * 1000 - performance.now
 window.__stage = (scene, opts) => {
   const root = document.getElementById("root");
   const el = document.createElement("section");
-  el.className = "scene" + (scene.align === "center" ? " center" : "");
+  const card = scene.card || {};
+  el.className = "scene" + ((scene.align ?? card.align) === "center" ? " center" : "");
+  if (card.titleScale) document.documentElement.style.setProperty("--title-scale", card.titleScale);
   root.innerHTML = ""; root.appendChild(el);
   if (scene.type === "card") {
     let h = "";
     if (scene.logo) h += `<img class="logo fade" src="${esc(scene.logo)}">`;
-    if (scene.kicker) h += `<div class="kicker fade">${md(scene.kicker)}</div>`;
-    if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}" style="animation-delay:.25s">${md(scene.title)}</h1>`;
+    const kicker = scene.step ? `${opts.stepLabel || "Step"} ${scene.step}${scene.kicker ? " · " + scene.kicker : ""}` : scene.kicker;
+    if (kicker) h += `<div class="kicker fade">${md(kicker)}</div>`;
+    if (scene.title && card.kinetic) {
+      // kinetic type: words pop in one after another
+      const words = md(scene.title).split(/(\s+|<[^>]+>)/).filter(Boolean);
+      let k = 0;
+      h += `<h1 class="kin${scene.title.length > 34 ? " md" : ""}">` + words.map((w) => /^\s+$|^</.test(w) ? w :
+        `<span class="w" style="animation-delay:${(0.15 + 0.11 * k++).toFixed(2)}s">${w}</span>`).join("") + `</h1>`;
+    } else if (scene.title) h += `<h1 class="fade${scene.title.length > 34 ? " md" : ""}" style="animation-delay:.25s">${md(scene.title)}</h1>`;
     if (scene.subtitle) h += `<p class="sub fade" style="animation-delay:.7s">${md(scene.subtitle)}</p>`;
     if (scene.bullets) h += `<ul class="bul">${scene.bullets.map((b) => `<li class="hidden">${md(b)}</li>`).join("")}</ul>`;
     if (scene.html) h += scene.html;
@@ -159,12 +172,12 @@ async function playTerm(scene, cues, opts) {
       }
       html += prompt + `<span class="cmd">${esc(st.cmd)}</span>\n`;
       render('<span class="cur"></span>');
-      await sleep(st.think ?? 450);
+      await sleep((st.think ?? 450) * (opts.pauseScale ?? 1));
     }
     const lines = (st.lines || []);
     const lineDelay = st.lineDelay ?? Math.max(12, Math.min(70, 2400 / Math.max(lines.length, 1)));
     for (const line of lines) { html += esc(line) + "\n"; render('<span class="cur"></span>'); await sleep(lineDelay); }
-    await sleep(st.pause ?? 600);
+    await sleep((st.pause ?? 600) * (opts.pauseScale ?? 1));
   }
   render(prompt + '<span class="cur"></span>');
 }

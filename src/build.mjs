@@ -3,17 +3,22 @@ import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { buildCues, chapters as makeChapters, clampTransition, placeCues, timeline, round } from "./timing.mjs";
+import { buildCues, chapters as makeChapters, placeCues, timeline, round } from "./timing.mjs";
+import { estimateActions, plan } from "./planner.mjs";
+import { addShortVariants } from "./shorten.mjs";
+import { pronounce } from "./storyboard.mjs";
 import { synthAll } from "./tts/index.mjs";
 import { launchBrowser, recordScene } from "./record.mjs";
-import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, mixAudio,
+import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
   renderCaptionPNGs, renderFormat, thumbnail } from "./compose.mjs";
 import { toSRT, toVTT } from "./captions.mjs";
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 
-export function outDir(sb, { preview } = {}) {
-  return path.join(sb.outputs.dir, sb.name, preview ? `preview-${sb.lang}` : sb.lang);
+// out/<name>/<lang>[-<style>][-<N>s]/
+export function outDir(sb, { preview, target } = {}) {
+  const tag = [sb.lang, sb.style, target ? `${target}s` : null].filter(Boolean).join("-");
+  return path.join(sb.outputs.dir, sb.name, preview ? `preview-${tag}` : tag);
 }
 
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
@@ -81,16 +86,18 @@ function captureTerminal(scene, sb) {
   });
 }
 
-async function narrate(sb, log, work) {
-  const cache = path.join(sb.baseDir, ".dvk-cache", "tts");
-  const flat = sb.scenes.flatMap((s) => s.lines.map((l) => l.say));
-  log(`2/6 narration: ${flat.length} lines via ${sb.voice.backend} (${sb.voice.voice})`);
-  const { results, voice } = await synthAll(flat, sb.voice, cache, {
+const TTS_CACHE = (sb) => path.join(sb.baseDir, ".dvk-cache", "tts");
+
+// Synthesize the chosen lines (at the planned rate) and lay out cues per scene.
+async function narrate(sb, scenes, log, work) {
+  const flat = scenes.flatMap((s) => s.lines.map((l) => l.say));
+  log(`2/6 narration: ${flat.length} lines via ${sb.voice.backend} (${sb.voice.voice}${sb.voice.rate !== 1 ? `, rate ×${sb.voice.rate.toFixed(2)}` : ""})`);
+  const { results, voice } = await synthAll(flat, sb.voice, TTS_CACHE(sb), {
     onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${e.message.split("\n")[0]}); falling back to ${fb.backend} (${fb.voice})`),
   });
   let k = 0;
   const narr = {};
-  for (const s of sb.scenes) {
+  for (const s of scenes) {
     const r = results.slice(k, k + s.lines.length); k += s.lines.length;
     const { cues, audio } = buildCues(r.map((x) => x.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
     narr[s.id] = { audio, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption, said: s.lines[i].say, wav: r[i].wav })) };
@@ -99,55 +106,163 @@ async function narrate(sb, log, work) {
   return { narr, voice };
 }
 
-export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only } = {}) {
+// --- length fitting ----------------------------------------------------------------------
+// Synthesizes every narration variant at the base rate (cached), estimates action time and
+// runs the planner. `corr` carries measured/estimated ratios from a previous recording pass.
+export async function planFit(sb, scenes, target, { log = () => {}, corr = {} } = {}) {
+  const est = [];
+  for (const s of scenes) {
+    const vars = s.variants || { medium: s.lines };
+    const audio = {}, cueStarts = {};
+    for (const [v, lines] of Object.entries(vars)) {
+      const { results } = await synthAll(lines.map((l) => l.say), sb.voice, TTS_CACHE(sb));
+      const { cues, audio: a } = buildCues(results.map((r) => r.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
+      audio[v] = a * (corr[s.id]?.audio ?? 1);
+      cueStarts[v] = cues.map((c) => c.start);
+    }
+    let fixedClip = null;
+    if (s.type === "video" && s.duration === "clip") fixedClip = probeDuration(s.src) - (s.start || 0);
+    const c = corr[s.id]?.actions ?? 1;
+    est.push({
+      id: s.id, priority: s.priority, required: s.required, min: s.min, max: s.max,
+      fixed: typeof s.duration === "number" ? s.duration : fixedClip,
+      hold: s.hold ?? sb.timing.hold,
+      transition: s.transition.type === "none" ? 0 : s.transition.duration,
+      audio,
+      actionsFor: (v, rate, pauseScale) => c * estimateActions(s, (cueStarts[v] || []).map((t) => t / rate),
+        { pauseScale, cursorSpeed: s.cursor?.speed ?? 1 }).total,
+    });
+  }
+  const opts = { ...(sb.lengthOpts.rate ? { rate: sb.lengthOpts.rate } : {}), ...(sb.lengthOpts.tolerance ? { tolerance: sb.lengthOpts.tolerance } : {}) };
+  return plan(est, target, opts);
+}
+
+export function applyPlan(sb, scenes, p) {
+  const keep = scenes.filter((s) => p.scenes.find((x) => x.id === s.id)?.included);
+  const out = keep.map((s) => {
+    const ps = p.scenes.find((x) => x.id === s.id);
+    const lines = s.variants?.[ps.variant] ?? s.lines;
+    return { ...s, lines, variant: ps.variant, hold: ps.hold - ps.extra, pauseScale: p.pauseScale,
+      transition: { ...s.transition, duration: s.transition.duration * p.transScale }, plannedExtra: ps.extra };
+  });
+  return { scenes: out, sb: { ...sb, voice: { ...sb.voice, rate: sb.voice.rate * p.rate } } };
+}
+
+export function printPlan(p, log = console.log) {
+  log(`\n  plan for ${p.target}s → ${p.total.toFixed(1)}s ${p.within ? "✓" : "✗"} (±${Math.round(p.tolerance * 100)}%)  ` +
+    `rate ×${p.rate.toFixed(2)}  holds ×${p.holdScale.toFixed(2)}  pauses ×${p.pauseScale.toFixed(2)}  transitions ×${p.transScale.toFixed(2)}`);
+  log("  scene          prio  variant  narration  hold   duration");
+  for (const s of p.scenes) {
+    log(`  ${s.id.padEnd(14)} ${String(s.priority).padStart(4)}${s.required ? "!" : " "} ${s.included ? (s.variant || "-").padEnd(7) : "dropped"}` +
+      (s.included ? `  ${s.narration.toFixed(1).padStart(8)}s ${s.hold.toFixed(1).padStart(5)}s ${s.duration.toFixed(1).padStart(8)}s` : ""));
+  }
+  for (const n of p.notes) log(`  · ${n}`);
+  log("");
+}
+
+// Step numbers for styles that want them (tutorial): every scene except intro/outro cards.
+function numberSteps(scenes) {
+  let n = 0;
+  return scenes.map((s, i) => {
+    const edge = (i === 0 || i === scenes.length - 1) && s.type === "card";
+    return s.card?.stepNumbers && !edge ? { ...s, step: ++n } : s;
+  });
+}
+
+export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants } = {}) {
   const t00 = Date.now();
-  const scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
+  let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
   const isPreview = !!preview;
   fast = fast || isPreview;
-  const dir = mkdirp(outDir(sb, { preview: isPreview }));
+  target = isPreview ? null : target ?? sb.length;
+  const dir = mkdirp(outDir(sb, { preview: isPreview, target }));
   const work = mkdirp(path.join(dir, "work"));
   const base = isPreview ? { ...sb.video, width: Math.round(sb.video.width / 2), height: Math.round(sb.video.height / 2) } : sb.video;
-  const sbx = { ...sb, scenes };
-  log(`dvk ${isPreview ? "preview" : "build"}: ${sb.title} [${sb.lang}] → ${dir}`);
+  log(`dvk ${isPreview ? "preview" : "build"}: ${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}${target ? `, ${target}s` : ""}] → ${dir}`);
 
   log("1/6 prepare");
   const term = {};
   for (const s of scenes) if (s.type === "terminal") term[s.id] = captureTerminal(s, sb);
-  const { narr, voice } = await narrate(sbx, log, work);
+  // terminal line counts feed the action estimates
+  scenes = scenes.map((s) => (s.type === "terminal" ? { ...s, steps: s.steps.map((st, i) => ({ ...st, lines: term[s.id][i].lines })) } : s));
+  const mode = autoVariants ?? sb.lengthOpts.autoVariants;
+  if (target && mode && mode !== "off") {
+    scenes = scenes.map((s) => ({ ...s }));
+    await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "llm"), log,
+      authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
+  }
 
   const srv = await startServers(sb, log);
   const browser = await launchBrowser();
-  const segs = [], recs = {};
   const warn = (m) => log(`   ! ${m}`);
   try {
-    log(`3/6 recording ${scenes.length} scene(s)`);
-    const encodes = [];
-    for (const s of scenes) {
-      const n = narr[s.id];
-      const seg = path.join(work, `seg-${s.id}.mp4`);
-      let duration, actionsEnd = 0, text = "";
-      if (s.type === "video") {
-        const clipLen = probeDuration(s.src) - (s.start || 0);
-        duration = round(s.duration === "clip" ? Math.max(clipLen, n.audio) : s.duration ?? Math.max(n.audio + (s.hold ?? sb.timing.hold), 2));
-        encodes.push(encodeClip(s, seg, { ...base, duration, fast }));
-      } else {
-        const rec = await recordScene(browser, s, sb, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
-          scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id] });
-        duration = rec.duration; actionsEnd = rec.actionsEnd; text = rec.text;
-        encodes.push(encodeFrames(rec.concat, seg, { ...base, duration, fast }));
-        if (rec.frames < duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
+    let plan_ = null, sbp = sb, run_ = null, corr = {};
+    for (let pass = 1; pass <= (target ? 2 : 1); pass++) {
+      let use = scenes;
+      if (target) {
+        plan_ = await planFit(sb, scenes, target, { log, corr });
+        if (pass === 1 || !plan_.within) printPlan(plan_, log);
+        ({ scenes: use, sb: sbp } = applyPlan(sb, scenes, plan_));
       }
-      if (n.audio > duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${duration}s)`);
-      recs[s.id] = { duration, actionsEnd, audio: n.audio, text };
-      segs.push({ id: s.id, file: seg, duration });
-      log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${actionsEnd.toFixed(1).padStart(5)}s  → ${duration.toFixed(1)}s`);
+      use = numberSteps(use);
+      const { narr, voice } = await narrate(sbp, use, log, work);
+      log(`3/6 recording ${use.length} scene(s)${pass > 1 ? " (pass 2, re-fitted with measured timings)" : ""}`);
+      const recs = {};
+      for (const s of use) {
+        const n = narr[s.id];
+        if (s.type === "video") {
+          const clipLen = probeDuration(s.src) - (s.start || 0);
+          const duration = round(s.duration === "clip" ? Math.max(clipLen, n.audio) : s.duration ?? Math.max(n.audio + (s.hold ?? sb.timing.hold), 2));
+          recs[s.id] = { duration, actionsEnd: 0, audio: n.audio, text: "" };
+        } else {
+          const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
+            scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id] });
+          recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat };
+          if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
+        }
+        const r = recs[s.id];
+        if (n.audio > r.duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${r.duration}s)`);
+        log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s`);
+      }
+      run_ = { use, narr, voice, recs };
+      if (!target) break;
+      const fps = sb.video.fps;
+      const measured = timeline(use.map((s) => recs[s.id].duration), use.slice(0, -1).map((s) => (s.transition.type === "none" ? 1 / fps : s.transition.duration))).total;
+      if (measured <= target * (1 + plan_.tolerance) || pass === 2) break;
+      // over target: learn how far off the estimates were, and re-plan once
+      for (const s of use) {
+        const ps = plan_.scenes.find((x) => x.id === s.id);
+        corr[s.id] = {
+          actions: clampRatio(((corr[s.id]?.actions ?? 1) * (recs[s.id].actionsEnd + 0.05)) / Math.max(0.3, ps.actions + 0.05)),
+          audio: clampRatio(((corr[s.id]?.audio ?? 1) * (narr[s.id].audio + 0.05)) / Math.max(0.3, ps.narration + 0.05)),
+        };
+      }
+      log(`   measured ${measured.toFixed(1)}s > ${target}s; re-planning with measured timings`);
     }
-    await Promise.all(encodes);
+    const { use, narr, voice, recs } = run_;
+    scenes = use;
 
     log("4/6 assemble");
     const fps = sb.video.fps;
+    const durations = scenes.map((s) => recs[s.id].duration);
     const wantX = scenes.slice(0, -1).map((s) => (s.transition.type === "none" || isPreview ? 1 / fps : s.transition.duration));
+    // landing on target: spread any shortfall as frozen hold, weighted by priority
+    const pads = Object.fromEntries(scenes.map((s) => [s.id, 0]));
+    if (target) {
+      const short = target - timeline(durations, wantX).total;
+      if (short > 0.02) {
+        const w = scenes.reduce((n, s) => n + (s.priority ?? 5), 0);
+        for (const s of scenes) pads[s.id] = short * (s.priority ?? 5) / w;
+      }
+    }
+    const segs = await Promise.all(scenes.map(async (s) => {
+      const seg = path.join(work, `seg-${s.id}.mp4`);
+      const r = recs[s.id];
+      if (s.type === "video") await encodeClip(s, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
+      else await encodeFrames(r.concat, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
+      return { id: s.id, file: seg, duration: round(r.duration + pads[s.id]) };
+    }));
     const tl = timeline(segs.map((s) => s.duration), wantX);
     const trs = tl.transitions.map((x, i) => ({ type: isPreview ? "none" : scenes[i].transition.type, duration: Math.max(x, 1 / fps) }));
     const master = path.join(work, "master.mp4");
@@ -158,8 +273,13 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const audio = path.join(work, "audio.m4a.wav");
     await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work });
 
-    // captions
-    const placed = placeCues(scenes.map((s) => narr[s.id].cues), tl.starts).filter((c) => c.text);
+    // captions (tutorial-style persistent captions stay up until the next line)
+    let placed = placeCues(scenes.map((s) => narr[s.id].cues), tl.starts).filter((c) => c.text);
+    if (sb.captions.persistent) placed = placed.map((c, i) => {
+      const next = placed[i + 1];
+      const sceneEnd = tl.starts[c.scene] + segs[c.scene].duration - 0.25;
+      return { ...c, end: round(Math.max(c.end, next && next.scene === c.scene ? next.start - 0.05 : sceneEnd)) };
+    });
     const outputs = { files: {} };
     const stem = path.join(dir, sb.name);
     const srtCues = captionCuesFor(placed, sb.captions.maxChars);
@@ -167,7 +287,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     if (sb.captions.vtt !== false) fs.writeFileSync(`${stem}.vtt`, toVTT(srtCues)), (outputs.files.vtt = `${stem}.vtt`);
 
     // chapters
-    const chs = makeChapters(scenes, tl.starts, total, { minLength: sb.outputs.chapters?.minLength ?? (isPreview ? 0 : 10) });
+    const chs = makeChapters(scenes, tl.starts, total, { minLength: sb.outputs.chapters?.minLength ?? (isPreview || target && target < 60 ? 0 : 10) });
     let chapterMeta = null;
     if (sb.outputs.chapters !== false && chs.length) {
       fs.writeFileSync(`${stem}.chapters.txt`, chs.map((c) => `${fmtClock(c.start)} ${c.title}`).join("\n") + "\n");
@@ -177,44 +297,50 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     }
 
     log("5/6 render outputs");
-    const formats = (isPreview ? ["16x9"] : sb.outputs.formats).map((f) => (typeof f === "string" ? { aspect: f } : f));
+    const mAspect = masterAspect(sb.video);
+    const formats = (isPreview ? [mAspect] : sb.outputs.formats).map((f) => (typeof f === "string" ? { aspect: f } : f));
     for (const fmt of formats) {
       const size = isPreview ? { w: base.width, h: base.height } : formatSize(fmt.aspect, sb.video);
       const layout = layoutFor(fmt, size, base);
       let caps = [];
       if (sb.captions.burn !== false && placed.length) {
-        const cols = Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1));
-        caps = await renderCaptionPNGs(browser, captionCuesFor(placed, cols), size, path.join(work, `caps-${fmt.aspect}`), sb.captions.style);
+        const cols = Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1) * (mAspect === "9x16" ? 1.6 : 1) / (sb.captions.style?.scale ?? 1) ** 0.5);
+        caps = await renderCaptionPNGs(browser, captionCuesFor(placed, Math.max(14, Math.min(cols, 60))), size, path.join(work, `caps-${fmt.aspect}`), sb.captions.style);
       }
-      const file = fmt.aspect === "16x9" ? `${stem}.mp4` : `${stem}-${fmt.aspect}.mp4`;
+      const file = fmt.aspect === mAspect ? `${stem}.mp4` : `${stem}-${fmt.aspect}.mp4`;
       await renderFormat({ master, audio, out: file, size, layout, captions: caps, chapterMeta, fast, workDir: work, fps });
       outputs.files[fmt.aspect] = file;
       log(`   ${fmt.aspect.padEnd(5)} ${size.w}x${size.h}  ${file}`);
     }
-    const main = outputs.files["16x9"] || Object.values(outputs.files).find((f) => f.endsWith(".mp4"));
+    const main = outputs.files[mAspect] || Object.values(outputs.files).find((f) => f.endsWith(".mp4"));
 
     if (!isPreview) {
       const th = sb.outputs.thumbnail;
       if (th !== false) {
         const i = th.scene ? scenes.findIndex((s) => s.id === th.scene) : Math.max(0, scenes.findIndex((s) => s.type === "card"));
         const at = tl.starts[Math.max(0, i)] + (th.at ?? Math.min(2.5, segs[Math.max(0, i)].duration * 0.6));
-        outputs.files.thumbnail = await thumbnail(master, at, `${stem}.thumbnail.png`);
+        const tsize = mAspect === "9x16" ? { width: 720, height: 1280 } : { width: 1280, height: 720 };
+        outputs.files.thumbnail = await thumbnail(master, at, `${stem}.thumbnail.png`, tsize);
       }
       const g = sb.outputs.gif;
       if (g !== false) {
         const i = g.scene ? scenes.findIndex((s) => s.id === g.scene) : scenes.findIndex((s) => s.type === "browser");
         const start = g.start ?? (i >= 0 ? tl.starts[i] : 0);
-        outputs.files.gif = await gif(main, { start, duration: g.duration ?? 8, width: g.width ?? 720, fps: g.fps ?? 12 }, `${stem}.preview.gif`);
+        outputs.files.gif = await gif(main, { start, duration: g.duration ?? 8, width: g.width ?? (mAspect === "9x16" ? 405 : 720), fps: g.fps ?? 12 }, `${stem}.preview.gif`);
       }
     }
 
     const report = {
-      title: sb.title, lang: sb.lang, voice: { backend: voice.backend, voice: voice.voice }, total,
+      title: sb.title, lang: sb.lang, style: sb.style, voice: { backend: voice.backend, voice: voice.voice, rate: round(voice.rate ?? 1) }, total,
       built: new Date().toISOString(), seconds: round((Date.now() - t00) / 1000), preview: isPreview,
-      scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: recs[s.id].duration,
-        narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, lines: s.lines.length })),
+      scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
+        narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant })),
       chapters: chs, files: outputs.files,
     };
+    if (target) {
+      const off = (total - target) / target;
+      report.length = { target, total, offBy: round(off), within: Math.abs(off) <= plan_.tolerance, dropped: plan_.dropped, notes: plan_.notes, rate: plan_.rate };
+    }
     const texts = Object.fromEntries(scenes.map((s) => [s.id, {
       dom: recs[s.id].text, narration: s.lines.map((l) => l.say).join("\n"), captions: s.lines.map((l) => l.caption || "").join("\n"),
       terminal: (term[s.id] || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n"),
@@ -223,6 +349,11 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     fs.writeFileSync(path.join(work, "texts.json"), JSON.stringify(texts, null, 2));
     log(`6/6 done in ${report.seconds}s: ${main} (${fmtClock(total)}, ${total.toFixed(1)}s)`);
     printTable(report, log);
+    if (report.length) {
+      const L = report.length;
+      log(L.within ? `  length ✓ ${total.toFixed(1)}s for a ${target}s target (${(L.offBy * 100).toFixed(1)}%)`
+        : `  length ✗ ${total.toFixed(1)}s for a ${target}s target (${(L.offBy * 100).toFixed(1)}%): ${L.notes.join("; ") || "estimates were off"}`);
+    }
     if (check && !isPreview) {
       const res = await runCheck(sb, { dir, log });
       report.check = res;
@@ -235,6 +366,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     srv.close();
   }
 }
+
+const clampRatio = (x) => Math.min(3, Math.max(0.5, x));
 
 export function printTable(report, log = console.log) {
   log("\n  scene          type      start   narration  actions  duration");
@@ -256,7 +389,7 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
     sources.push({ kind: "captions", scene, where: `${scene} (captions)`, text: t.captions });
     if (t.terminal) sources.push({ kind: "dom", scene, where: `${scene} (terminal output)`, text: t.terminal });
   }
-  const video = report.files["16x9"] || Object.values(report.files).find((f) => String(f).endsWith(".mp4"));
+  const video = report.files[masterAspect(sb.video)] || Object.values(report.files).find((f) => String(f).endsWith(".mp4"));
   const useOcr = ocr ?? cfg.ocr;
   let ocrInfo = "off";
   if (useOcr !== false && video) {

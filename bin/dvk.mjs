@@ -4,7 +4,11 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
-import { build, outDir, runCheck } from "../src/build.mjs";
+import { build, outDir, planFit, printPlan, runCheck } from "../src/build.mjs";
+import { parseLength } from "../src/planner.mjs";
+import { PRESETS } from "../src/styles.mjs";
+import { addShortVariants } from "../src/shorten.mjs";
+import { pronounce } from "../src/storyboard.mjs";
 import { listVoices } from "../src/tts/index.mjs";
 import { has } from "../src/util.mjs";
 
@@ -12,8 +16,11 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
 
 usage:
-  dvk init [dir] [--lang ko]          scaffold a storyboard + local demo page
-  dvk build [storyboard] [--lang ko|all] [--only a,b] [--fast] [--no-check]
+  dvk init [dir] [--lang ko] [--style clean]   scaffold a storyboard + local demo page
+  dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
+            [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check]
+  dvk plan [storyboard] --duration 30 [--style ..] [--auto-variants ..]   fitted timeline, no rendering
+  dvk styles                          list style presets
   dvk preview <scene>[,scene] [storyboard] [--lang ko]   fast half-res render of some scenes
   dvk check [storyboard] [--lang ko] [--no-ocr]          re-run verification on the last build
   dvk validate [storyboard]           parse + print scene summary, no rendering
@@ -29,7 +36,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out"].includes(k)) flags[k] = argv[++i];
+    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length"].includes(k)) flags[k] = argv[++i];
     else flags[k] = true;
   } else pos.push(a);
 }
@@ -38,7 +45,7 @@ const cmd = pos.shift();
 function load(file, lang) {
   const f = file || (fs.existsSync("storyboard.yaml") ? "storyboard.yaml" : fs.existsSync("storyboard.yml") ? "storyboard.yml" : "storyboard.json");
   if (!fs.existsSync(f)) throw new StoryboardError(`storyboard not found: ${f}`);
-  return loadStoryboard(f, { lang });
+  return loadStoryboard(f, { lang, style: flags.style, styles: flags.styles, length: flags.duration ?? flags.length });
 }
 function langsOf(file) {
   const sb = load(file);
@@ -56,6 +63,7 @@ async function main() {
       if (fs.existsSync(sbFile) && !flags.force) throw new Error(`${sbFile} exists (use --force)`);
       let sbText = fs.readFileSync(path.join(tpl, "storyboard.yaml"), "utf8");
       if (flags.lang) sbText = sbText.replace(/^lang: en$/m, `lang: ${flags.lang}`);
+      if (flags.style) sbText = sbText.replace(/^style: clean/m, `style: ${flags.style}`);
       fs.writeFileSync(sbFile, sbText);
       if (!fs.existsSync(path.join(dir, "site", "index.html"))) fs.copyFileSync(path.join(tpl, "site", "index.html"), path.join(dir, "site", "index.html"));
       console.log(`created ${sbFile} and site/index.html\nnext: cd ${path.relative(process.cwd(), dir) || "."} && dvk preview intro && dvk build`);
@@ -69,13 +77,45 @@ async function main() {
     }
     case "build": {
       let failed = false;
+      const targets = flags.variants ? String(flags.variants).split(",").map((v) => parseLength(v)) : [undefined];
+      const summary = [];
       for (const lang of langsOf(pos[0])) {
-        const sb = load(pos[0], lang);
-        try {
-          await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(",") });
-        } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); failed = true; }
+        for (const target of targets) {
+          const sb = load(pos[0], lang);
+          try {
+            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"] });
+            summary.push(r);
+          } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); summary.push(e.report); failed = true; }
+        }
       }
+      if (summary.length > 1) {
+        console.log("built:");
+        for (const r of summary) console.log(`  ${r.lang}${r.style ? " " + r.style : ""}${r.length ? ` ${r.length.target}s→${r.total.toFixed(1)}s ${r.length.within ? "✓" : "✗"}` : ` ${r.total.toFixed(1)}s`}  ${Object.values(r.files).find((f) => f.endsWith(".mp4"))}`);
+      }
+      if (summary.some((r) => r.length && !r.length.within)) failed = true;
       if (failed) process.exit(1);
+      return;
+    }
+    case "plan": {
+      const sb = load(pos[0], flags.lang);
+      const target = sb.length;
+      if (!target) throw new Error("usage: dvk plan [storyboard] --duration 30   (or set length: in the storyboard)");
+      let scenes = sb.scenes;
+      const mode = flags["auto-variants"] ?? sb.lengthOpts.autoVariants;
+      if (mode && mode !== "off") {
+        scenes = scenes.map((s) => ({ ...s }));
+        await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "llm"), log: console.log,
+          authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
+      }
+      // terminal output size matters for the estimate; use declared output only (no command runs here)
+      const p = await planFit(sb, scenes, target, {});
+      console.log(`${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}] voice ${sb.voice.voice}`);
+      printPlan(p);
+      if (!p.within) process.exit(1);
+      return;
+    }
+    case "styles": {
+      for (const [k, v] of Object.entries(PRESETS)) console.log(`${k.padEnd(9)} ${v.description}`);
       return;
     }
     case "preview": {
@@ -88,7 +128,7 @@ async function main() {
     }
     case "check": {
       const sb = load(pos[0], flags.lang);
-      const dir = outDir(sb);
+      const dir = outDir(sb, { target: sb.length });
       if (!fs.existsSync(path.join(dir, "report.json"))) throw new Error(`no build found in ${dir}; run dvk build first`);
       const r = await runCheck(sb, { dir, ocr: flags["no-ocr"] ? false : undefined });
       if (!r.ok) process.exit(1);

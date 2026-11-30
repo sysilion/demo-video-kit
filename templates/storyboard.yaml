@@ -1,5 +1,7 @@
 # dvk storyboard. Docs: https://github.com/sysilion/demo-video-kit/blob/main/docs/storyboard.md
 title: My Product Demo
+style: clean                 # clean | dev | promo | tutorial | shorts (dvk styles); fields below override it
+# length: 30s                # fit a target length (15/30/60/90 or teaser/short/standard/long)
 lang: en
 languages: [en, ko]          # narration/text can be {en: ..., ko: ...}; build with --lang ko or --lang all
 
