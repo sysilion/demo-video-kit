@@ -64,7 +64,7 @@ Every scene has these fields:
 | `type: text` + `into: selector`, `delay` (ms/char), `clear`, `enter` | human rhythm: jitter, slower after spaces and punctuation |
 | `press: Enter` | |
 | `select: selector` + `value` | |
-| `wait: 1.5` / `pause: 1.5` | seconds (values above 50 are treated as ms) |
+| `wait: 1.5` / `pause: 1.5` | seconds (values of 100 or more are treated as ms) |
 | `waitFor: selector` or `{text}` or `{function: "js expr"}` + `timeout` | |
 | `scroll: top` / `bottom` / `600` / `{to: selector, offset}` / `{by: 400}` | smooth |
 | `highlight: selector` + `label`, `hold` | outlined box that follows the element |

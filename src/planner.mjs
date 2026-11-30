@@ -215,7 +215,7 @@ const round = (x) => Math.round(x * 1000) / 1000;
 // Returns {fixed, pauses} given cue start times; cues make actions wait for narration.
 export function estimateActions(scene, cueStarts = [], { pauseScale = 1, cursorSpeed = 1 } = {}) {
   let t = 0, pauses = 0;
-  const sec = (v, d) => (v == null ? d : v > 50 ? v / 1000 : v);
+  const sec = (v, d) => (v == null ? d : v >= 100 ? v / 1000 : v);
   const atCue = (i) => { if (i != null && cueStarts[i] != null) t = Math.max(t, cueStarts[i]); };
   const move = 0.85 / cursorSpeed + 0.15;  // glide + scrollIntoView settle
   if (scene.type === "browser") {

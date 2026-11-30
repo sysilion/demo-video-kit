@@ -1,0 +1,229 @@
+# Port of the hand-written Chicle demo (chicle/demo/build.mjs + stage.html) to a dvk storyboard.
+# Records the real Chicle app (FastAPI backend + Vite/React frontend) against synthetic data:
+# demo/demo_server.py swaps only the network edge (Chzzk chat, comments, clips, playback).
+#
+#   CHICLE_ROOT=~/src/chicle dvk build examples/chicle.yaml
+#
+# Needs a chicle checkout with backend/venv and frontend/node_modules (see its README).
+# Nothing is written into the chicle checkout: media, DB and logs go to $CHICLE_WORK.
+title: Chicle
+name: chicle
+lang: ko
+languages: [ko]
+style: dev
+timezone: Asia/Seoul
+
+voice:
+  backend: edge
+  ko: { voice: ko-KR-SunHiNeural, rate: "+8%" }
+  fallback: say
+
+theme: { preset: dark, accent: "#00ffa3", accent2: "#fbbf24", font: '"Pretendard","Apple SD Gothic Neo",ui-sans-serif,system-ui,sans-serif' }
+captions: { style: { font: '"Pretendard","Apple SD Gothic Neo",ui-sans-serif,system-ui,sans-serif' } }   # dev style is monospace; Hangul reads better in a sans
+badge: 데모용 합성 데이터 · 로컬 실행
+baseUrl: http://127.0.0.1:5174
+cookies: [{ name: chicle_donations, value: show, url: "http://127.0.0.1:5174" }]
+pronounce:
+  Chicle: 치클
+  FastAPI: 패스트 API
+  pandas: 판다스
+  React: 리액트
+  Whisper: 위스퍼
+  EDL: 이디엘
+  XML: 엑스엠엘
+  CSV: 씨에스브이
+  GitHub: 깃허브
+
+# Identical screens on every build: fresh DB, synthetic media, real app started and health-checked.
+setup:
+  - run: mkdir -p "$CHICLE_WORK" && rm -f "$CHICLE_WORK/demo.db"
+  - run: node make_media.mjs "$CHICLE_WORK/media"          # 3h synthetic VOD (uses chicle/demo's node_modules)
+    cwd: ${CHICLE_ROOT:-../../chicle}/demo
+    creates: ${CHICLE_WORK:-/tmp/dvk-chicle}/media/vod.mp4
+  - start: backend/venv/bin/python demo/demo_server.py --port 8765 --media "$CHICLE_WORK/media" --db "$CHICLE_WORK/demo.db" --fetch-seconds 4
+    name: chicle api (synthetic Chzzk edge)
+    cwd: ${CHICLE_ROOT:-../../chicle}
+    wait: http://127.0.0.1:8765/health
+    log: ${CHICLE_WORK:-/tmp/dvk-chicle}/api.log
+  - start: node_modules/.bin/vite --host 127.0.0.1 --port 5174 --strictPort
+    name: chicle ui (vite)
+    cwd: ${CHICLE_ROOT:-../../chicle}/frontend
+    env: { VITE_API_BASE_URL: "http://127.0.0.1:8765" }
+    wait: http://127.0.0.1:5174/
+    log: ${CHICLE_WORK:-/tmp/dvk-chicle}/ui.log
+env:
+  CHICLE_WORK: ${CHICLE_WORK:-/tmp/dvk-chicle}
+
+outputs:
+  formats: [16x9, { aspect: 9x16, platforms: [shorts] }]
+  gif: { scene: heatmap, duration: 8 }
+check:
+  forbid: ["NID_AUT", "NID_SES", "/chzzk\\.naver\\.com\\/live/"]   # no real cookies or live channels
+  expect: [Chicle, 반응 타임라인]
+  ignoreConsole: ["Download the React DevTools", "favicon"]
+
+scenes:
+  - id: hook
+    type: card
+    chapter: 문제
+    kicker: VOD 3:00:00 · 채팅 1.7만 건
+    title: 세 시간짜리 방송, *처음부터 다 돌려 보시나요?*
+    subtitle: 편집에서 제일 오래 걸리는 건 **자르는 일이 아니라 찾는 일**입니다.
+    html: |
+      <div class="fade" style="--i:4;margin-top:3vw;max-width:82vw">
+        <div style="position:relative;height:1.35vw;border-radius:.7vw;background:#24262a;overflow:hidden">
+          <i style="position:absolute;inset:0 auto 0 0;width:0;background:#3b3f45;animation:scrub 9s var(--ease-drift) forwards"></i></div>
+        <div style="display:flex;justify-content:space-between;margin-top:.7vw;font:1.25vw var(--mono);color:#6b6f6a">
+          <span>0:00</span><span>0:45:00</span><span>1:30:00</span><span>2:15:00</span><span>3:00:00</span></div></div>
+      <style>@keyframes scrub{to{width:62%}}</style>
+    narration: 세 시간 방송에서 재밌는 장면, 아직도 처음부터 돌려 보시나요?
+
+  - id: title
+    type: card
+    chapter: false
+    kicker: 치지직 다시보기 하이라이트 분석기
+    title: Chicle
+    subtitle: 채팅 · 후원 · 시청자 댓글 · 클립 · 음량을 겹쳐 **시청자가 실제로 터진 순간**을 자동으로 찾아 줍니다.
+    narration:
+      - { text: "Chicle은 치지직 다시보기의 채팅 반응으로 하이라이트를 자동으로 찾아 줍니다.", say: "치클은 치지직 다시보기의 채팅 반응으로, 하이라이트를 자동으로 찾아 줍니다." }
+
+  - id: analyze
+    type: browser
+    zoomPage: 1.25
+    chapter: 분석
+    priority: 9
+    required: true
+    url: "{{base}}/"
+    lowerThird: { title: Chicle, subtitle: 로컬 실행 · 실제 앱 화면, hold: 3.5 }
+    expect: [반응 타임라인]
+    actions:
+      - waitFor: "#vod-url"
+      - click: "#vod-url"
+      - type: https://chzzk.naver.com/video/1000001
+        delay: 30
+      - click: 'button[type="submit"]'
+      - cue: 1
+      - waitFor: { text: 반응 타임라인 }
+        timeout: 60
+      - scroll: { to: ".recharts-wrapper", offset: 260 }
+      - highlight: ".recharts-wrapper"
+        label: 반응 타임라인
+        key: true
+      - cue: 2
+      - clear
+    narration:
+      - 다시보기 주소를 붙여 넣고 분석하기를 누르면,
+      - { text: "채팅 1.7만 건을 몇 초 만에 분석해 여섯 구간을 골라 냅니다.", say: "채팅 만 칠천 건을 몇 초 만에 분석해, 여섯 구간을 골라 냅니다." }
+      - 색은 근거입니다. 채팅, 후원, 시청자 댓글.
+
+  - id: heatmap
+    type: browser
+    zoomPage: 1.25
+    chapter: 바로 재생
+    priority: 8
+    url: "{{base}}/?v=1000001"
+    actions:
+      - waitFor: { text: 반응 타임라인 }
+      - scroll: { to: ".recharts-wrapper", offset: 300 }
+      - pause: 1.2
+      - click:
+          # x of VOD second 42:15 on the heatmap, from the 0:00 and 3:00:00 axis ticks
+          js: |
+            (() => { const t = 42*60+15, secs = (s) => s.split(":").reduce((a, v) => a * 60 + Number(v), 0);
+              const ticks = [...document.querySelectorAll(".recharts-xAxis-tick-labels text")].map((e) => { const r = e.getBoundingClientRect(); return { s: secs(e.textContent.trim()), x: r.left + r.width / 2 }; });
+              const a = ticks[0], b = ticks.at(-1), g = document.querySelector(".recharts-cartesian-grid").getBoundingClientRect();
+              return { x: a.x + (b.x - a.x) * ((t - a.s) / (b.s - a.s)), y: g.top + g.height * 0.55 }; })()
+        key: true
+      - scroll: top
+      - cue: 1
+      - pause: 1.5
+      - scroll: { to: ".recharts-wrapper", offset: 300 }
+      - click:
+          js: |
+            (() => { const t = 118*60+5, secs = (s) => s.split(":").reduce((a, v) => a * 60 + Number(v), 0);
+              const ticks = [...document.querySelectorAll(".recharts-xAxis-tick-labels text")].map((e) => { const r = e.getBoundingClientRect(); return { s: secs(e.textContent.trim()), x: r.left + r.width / 2 }; });
+              const a = ticks[0], b = ticks.at(-1), g = document.querySelector(".recharts-cartesian-grid").getBoundingClientRect();
+              return { x: a.x + (b.x - a.x) * ((t - a.s) / (b.s - a.s)), y: g.top + g.height * 0.55 }; })()
+      - scroll: top
+    narration:
+      - 반응 타임라인의 봉우리를 누르면,
+      - 앱 안 플레이어가 그 시각부터 바로 재생합니다.
+
+  - id: detail
+    type: browser
+    zoomPage: 1.25
+    chapter: 근거
+    priority: 6
+    url: "{{base}}/?v=1000001"
+    actions:
+      - waitFor: { text: 반응 타임라인 }
+      - press: "3"
+      - pause: 1.2
+      - scroll: { to: "text=왜 이 구간인가", offset: 360 }
+      - spotlight: { text: 왜 이 구간인가 }
+        hold: 2.5
+        optional: true
+      - cue: 1
+      - click: { role: tab, name: "/대표 채팅/" }
+        optional: true
+        key: true
+      - pause: 2.5
+      - click: { role: tab, name: "/근처 클립/" }
+        optional: true
+    narration:
+      - 하이라이트마다 왜 골랐는지 근거가 붙습니다.
+      - 평소의 25배인 채팅, 댓글 속 타임코드, 근처 클립까지.
+
+  - id: export
+    type: browser
+    zoomPage: 1.25
+    chapter: 내보내기
+    priority: 6
+    url: "{{base}}/?v=1000001"
+    actions:
+      - waitFor: { text: 반응 타임라인 }
+      - hover: { text: 내보내기 }
+      - hover: { role: link, name: EDL, exact: true }
+      - hover: { role: link, name: XML, exact: true }
+      - hover: { role: link, name: CSV, exact: true }
+      - hover: { role: link, name: 챕터, exact: true }
+      # the real download, shown as an overlay with the file's actual contents
+      - eval: |
+          (async () => {
+            const text = await (await fetch("http://127.0.0.1:8765/analyses/1000001/export?format=youtube")).text();
+            const box = document.createElement("div");
+            box.style.cssText = "position:fixed;right:260px;top:80px;z-index:99998;background:#1a1b1d;border:1px solid #00ffa3;border-radius:16px;padding:22px 28px;box-shadow:0 20px 60px #000c;font:24px/1.55 ui-monospace,Menlo,monospace;color:#e8e8e6;white-space:pre;opacity:0;transform:translateY(-8px) scale(.97);transition:all .6s cubic-bezier(.16,1,.3,1)";
+            box.innerHTML = '<div style="font:600 20px \'Apple SD Gothic Neo\',sans-serif;color:#00ffa3;margin-bottom:10px">⬇ youtube_chapters.txt</div>';
+            box.appendChild(document.createTextNode(text.trim()));
+            document.body.appendChild(box);
+            requestAnimationFrame(() => { box.style.opacity = 1; box.style.transform = "none"; });
+          })()
+        key: true
+      - pause: 2
+    narration:
+      - { text: "EDL, XML, CSV, 유튜브 챕터로 내보내 편집 툴에서 바로 이어 갑니다.", say: "이디엘, 엑스엠엘, 씨에스브이, 유튜브 챕터로 내보내, 편집 툴에서 바로 이어 갑니다." }
+
+  - id: arch
+    type: card
+    chapter: 구조
+    priority: 3
+    kicker: 어떻게 동작하나
+    bullets:
+      - "**수집**: 치지직 채팅 다시보기 전체, 후원 · 구독, VOD 댓글 타임코드, 방송 중 클립"
+      - "**분석 엔진**: FastAPI + pandas, 반응 계열별 가중치, 음량 급등 감지, 선택적 Whisper 전사"
+      - "**화면 · 내보내기**: React + Vite, 앱 안 VOD 재생, EDL · XML · CSV · 유튜브 챕터"
+    reveal: narration
+    narration:
+      - FastAPI와 pandas 분석 엔진, React 화면이 내 컴퓨터에서 돌아갑니다.
+      - 수집한 채팅과 댓글을 점수화해 구간을 고르고,
+      - 음량 감지, Whisper 전사, 라이브 기록도 지원합니다.
+
+  - id: outro
+    type: card
+    align: center
+    chapter: false
+    kicker: 내 컴퓨터에서 실행 · FastAPI + React
+    title: Chicle
+    subtitle: "`github.com/sysilion/chicle` · 세 시간 방송을, 몇 분 만에 파악하세요."
+    narration:
+      - { text: "Chicle. 코드는 GitHub sysilion/chicle에 있습니다.", say: "치클. 코드는 깃허브, 시실리온 슬래시 치클에 있습니다." }

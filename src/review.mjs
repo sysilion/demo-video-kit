@@ -122,7 +122,7 @@ function sheetHtml({ sb, rows, mocks, total, problems, page, pages }) {
   .id{width:150px;flex:none}.id b{display:block;font-size:18px}.id span{color:#9a97a6;font-size:13px;display:block}
   figure{margin:0}.ph{position:relative;background:#000;overflow:hidden;border-radius:6px;outline:1px solid #2a2833}
   .ph img{width:100%;height:100%;object-fit:contain;display:block}
-  .cap{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);max-width:86%;background:rgba(0,0,0,.75);color:#fff;font-size:11px;padding:3px 8px;border-radius:4px;text-align:center}
+  .cap{position:absolute;left:50%;bottom:6%;transform:translateX(-50%);max-width:86%;background:rgba(0,0,0,.75);color:#fff;font-size:11px;padding:3px 8px;border-radius:4px;text-align:center;word-break:keep-all}
   figcaption{color:#9a97a6;font-size:12px;margin-top:4px}
   .cut{align-self:center;color:#f0b44c;font-size:22px;padding:0 2px}
   .mock{position:relative;overflow:hidden;border-radius:10px;outline:1px solid #2a2833;background:#000}

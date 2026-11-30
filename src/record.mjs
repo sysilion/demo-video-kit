@@ -85,6 +85,10 @@ async function glide(page, from, to, ms) {
 
 function target(page, a, key) {
   const sel = a[key] ?? a.selector;
+  if (sel && typeof sel === "object" && sel.role) {
+    const name = typeof sel.name === "string" && /^\/.+\/[a-z]*$/.test(sel.name) ? new RegExp(sel.name.slice(1, sel.name.lastIndexOf("/")), sel.name.slice(sel.name.lastIndexOf("/") + 1)) : sel.name;
+    return page.getByRole(sel.role, { name, exact: !!sel.exact }).first();
+  }
   if (typeof sel === "object" && sel.text) return page.getByText(sel.text, { exact: !!sel.exact }).first();
   if (typeof sel === "string" && sel.startsWith("text=")) return page.getByText(sel.slice(5)).first();
   return page.locator(sel).first();
@@ -122,12 +126,12 @@ export async function runActions(page, scene, ctx) {
   for (const [k, a] of scene.actions.entries()) {
     ctx.step = { index: k, verb: a.verb, action: a };
     if (a.optional) {
-      const sel = typeof a[a.verb] === "string" ? a[a.verb] : null;
-      if (sel && !(await target(page, a, a.verb).count().catch(() => 0))) continue;
+      const sel = a[a.verb];
+      if ((typeof sel === "string" || (sel && (sel.role || sel.text))) && !(await target(page, a, a.verb).count().catch(() => 0))) continue;
     }
     if (a.cue != null && a.verb !== "cue") await waitUntil(cues[a.cue]?.start ?? 0);
     if (a.at != null) await waitUntil(a.at);
-    const ms = (v, d) => (v == null ? d : v > 50 ? v : v * 1000); // accept seconds or ms
+    const ms = (v, d) => (v == null ? d : v >= 100 ? v : v * 1000); // seconds (< 100) or ms
     switch (a.verb) {
       case "goto": {
         const r = await page.goto(ctx.url(a.goto), { waitUntil: a.waitUntil || "load" });
@@ -198,7 +202,12 @@ export async function runActions(page, scene, ctx) {
           if (v === "top") return scrollTo({ top: 0, behavior });
           if (v.by != null) return scrollBy({ top: v.by, behavior });
           const sel = typeof v === "string" ? v : v.to;
-          const el = document.querySelector(sel);
+          let el = null;
+          if (sel.startsWith("text=")) {
+            const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+            for (let n; (n = w.nextNode());) if (n.textContent.includes(sel.slice(5))) { el = n.parentElement; break; }
+          } else el = document.querySelector(sel);
+          if (!el) throw new Error(`scroll: no element for ${sel}`);
           if (el) scrollTo({ top: el.getBoundingClientRect().top + scrollY - (v.offset ?? 120), behavior });
         }, v);
         await sleep(a.after ?? 900);
