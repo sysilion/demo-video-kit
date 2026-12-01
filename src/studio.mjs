@@ -11,12 +11,11 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { expandEnv, loadStoryboard } from "./storyboard.mjs";
 import { build as realBuild, outDir, planFit } from "./build.mjs";
-import { buildCues, timeline, round } from "./timing.mjs";
-import { estimateActions } from "./planner.mjs";
+import { estimateScene, estimateStarts } from "./planner.mjs";
 import { cachedDuration, mockDuration } from "./tts/index.mjs";
 import { PRESETS, loadCustomStyles } from "./styles.mjs";
 import { isLangMap } from "./translate.mjs";
-import { cachePath, firstLine, firstMp4, mkdirp, readJson, run } from "./util.mjs";
+import { cachePath, firstLine, firstMp4, mkdirp, readJson, round3, run } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VARIANTS = ["short", "medium", "long"];
@@ -34,7 +33,6 @@ export function narrationPath(raw, index, lang, languages) {
   }
   return { path: p, value: v, variant };
 }
-const lineText = (l) => (typeof l === "string" ? l : l?.text ?? "");
 
 /** Apply {narration?: string[], style?: string|null, duration?: number|null} to scene `index` of a YAML document. */
 export function applySceneEdit(doc, index, edit, lang) {
@@ -65,13 +63,10 @@ export function quickEstimate(sb) {
   let guessed = 0;
   const scenes = sb.scenes.map((s) => {
     const durs = s.lines.map((l) => { const d = cachedDuration(l.say, sb.voice, cache); if (d == null) guessed++; return d ?? mockDuration(l.say, sb.voice.rate); });
-    const { cues, audio } = buildCues(durs, { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
-    const actions = estimateActions(s, cues.map((c) => c.start), { cursorSpeed: s.cursor?.speed ?? 1 }).total;
-    const hold = s.hold ?? sb.timing.hold;
-    const d = typeof s.duration === "number" ? Math.max(s.duration, audio) : Math.max(audio + hold, actions + Math.min(hold, 0.3), s.min ?? 2);
-    return { id: s.id, narration: round(audio), actions: round(actions), duration: round(d) };
+    const { audio, actions, duration } = estimateScene(s, sb.timing, durs);
+    return { id: s.id, narration: round3(audio), actions: round3(actions), duration };
   });
-  const tl = timeline(scenes.map((s) => s.duration), sb.scenes.slice(0, -1).map((s) => (s.transition.type === "none" ? 0 : s.transition.duration)));
+  const tl = estimateStarts(sb.scenes, scenes.map((s) => s.duration));
   scenes.forEach((s, i) => (s.start = tl.starts[i]));
   return { scenes, total: tl.total, guessed, target: sb.length || null, within: sb.length ? Math.abs(tl.total - sb.length) <= sb.length * 0.05 : null };
 }

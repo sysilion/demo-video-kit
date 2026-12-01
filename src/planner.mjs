@@ -3,6 +3,7 @@
 // pauses / transitions, a faster TTS rate (natural bounds), dropping low-priority scenes.
 // Leftover time is filled with extra hold on the most important scenes so the cut lands on target.
 // Pure functions: durations come in, a plan comes out (unit-tested).
+import { buildCues, sceneDuration, timeline } from "./timing.mjs";
 import { round3 } from "./util.mjs";
 
 export const LENGTH_PRESETS = { teaser: 15, short: 30, standard: 60, long: 90 };
@@ -274,3 +275,16 @@ export function estimateActions(scene, cueStarts = [], { pauseScale = 1, cursorS
   }
   return { total: t, pauses };
 }
+
+// --- estimates without recording (review sheet, studio preview) -------------------------------
+/** One scene's cues, narration length, action time and duration, from the durations of its lines. */
+export function estimateScene(s, timing, lineDurations) {
+  const { cues, audio } = buildCues(lineDurations, { lead: s.lead ?? timing.lead, gap: s.gap ?? timing.gap });
+  const actions = estimateActions(s, cues.map((c) => c.start), { cursorSpeed: s.cursor?.speed ?? 1 }).total;
+  const duration = sceneDuration({ audio, actions, hold: s.hold ?? timing.hold, min: s.min ?? 2, fixed: typeof s.duration === "number" ? s.duration : undefined });
+  return { cues, audio, actions, duration };
+}
+
+/** Scene starts and the total for estimated durations; a hard cut takes no time. */
+export const estimateStarts = (scenes, durations) =>
+  timeline(durations, scenes.slice(0, -1).map((s) => (s.transition.type === "none" ? 0 : s.transition.duration)));

@@ -6,8 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { launchBrowser, runActions, setupScene } from "./record.mjs";
-import { buildCues, timeline, round } from "./timing.mjs";
-import { estimateActions } from "./planner.mjs";
+import { estimateScene, estimateStarts } from "./planner.mjs";
 import { synthAll } from "./tts/index.mjs";
 import { formatSize, layoutFor } from "./compose.mjs";
 import { captionArea, zonesFor } from "./safezones.mjs";
@@ -24,13 +23,10 @@ export async function estimateTimeline(sb, scenes, { tts = true } = {}) {
     if (tts && s.lines.length) {
       try { durs = (await synthAll(s.lines.map((l) => l.say), sb.voice, cache)).results.map((r) => r.duration); } catch {}
     }
-    const { cues, audio } = buildCues(durs, { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
-    const actions = estimateActions(s, cues.map((c) => c.start), { cursorSpeed: s.cursor?.speed ?? 1 }).total;
-    const hold = s.hold ?? sb.timing.hold;
-    const d = typeof s.duration === "number" ? Math.max(s.duration, audio) : Math.max(audio + hold, actions + Math.min(hold, 0.3), s.min ?? 2);
-    out.push({ id: s.id, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption })), audio, actions, duration: round(d) });
+    const { cues, audio, actions, duration } = estimateScene(s, sb.timing, durs);
+    out.push({ id: s.id, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption })), audio, actions, duration });
   }
-  const tl = timeline(out.map((o) => o.duration), scenes.slice(0, -1).map((s) => (s.transition.type === "none" ? 0 : s.transition.duration)));
+  const tl = estimateStarts(scenes, out.map((o) => o.duration));
   out.forEach((o, i) => (o.start = tl.starts[i]));
   return { scenes: out, total: tl.total };
 }
