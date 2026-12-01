@@ -1,8 +1,8 @@
 # demo-video-kit (`dvk`)
 
-Scripted product demo videos from a YAML storyboard. You describe the scenes (title cards, a real browser session, a macOS app window, terminal output, code, images or clips) plus the narration. `dvk` synthesizes the narration first, records each scene to fit it, and renders a finished video with captions, transitions, music ducking, vertical and square cuts, a thumbnail, a GIF and chapters. It then checks the result for leaked secrets and for text that should have appeared.
+Scripted product demo videos from a YAML storyboard. You describe the scenes (title cards, a real browser session, a macOS app window, terminal output, code, images or clips) plus the narration. `dvk` synthesizes the narration first, records each scene to fit it, and renders a finished video with captions, transitions, music ducking, vertical and square cuts, a thumbnail, a GIF and chapters. It then checks the result for leaked secrets and for text that should have appeared. Every build ends with a quality report: loudness, caption reading speed, contrast, black or frozen frames, silence gaps.
 
-Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural voices via `edge-tts` (no key needed), macOS `say` as an offline fallback, and tesseract for OCR.
+Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural voices via `edge-tts` (no key needed), macOS `say` as an offline fallback, and tesseract for OCR. Optional extras are free too: Gemini's free tier for translation and drafts, whisper (whisper.cpp or faster-whisper) for your own voice and for cleaning recordings, yt-dlp for learning a style from a URL, aubio for beat detection (a built-in detector is used without it).
 
 ```sh
 dvk init my-demo && cd my-demo            # or: dvk init my-demo --from ../my-app   (or --from https://my.app)
@@ -13,6 +13,14 @@ dvk build --lang all       # English and Korean cuts
 dvk build --style promo --variants 15,30,60
 dvk check                  # re-run verification on the last build
 dvk pr --base main         # a 15–30s demo of the current pull request, with a GIF and a markdown snippet
+
+dvk qa                     # quality report of the last build: score + issues with timestamps (also runs at the end of build)
+dvk translate --to en,ja   # translate narration, captions and card text; each language gets a matching voice
+dvk studio                 # local web app: timeline, player, inline editing with a live plan, re-render, QA issues
+dvk clean talk.mp4         # tidy a narrated screen recording: fillers, retakes, pauses → cut list + cleaned mp4
+dvk style learn ref.mp4 --name ours   # measure a reference video and write a custom style preset
+dvk mcp                    # MCP server (stdio) for agents
+dvk publish --youtube --dry-run       # title, description, tags, chapters; uploads only after a confirmation
 ```
 
 ## Install
@@ -26,6 +34,8 @@ dvk doctor
 ```
 
 `edge-tts` runs through `uvx` automatically. You can also `pipx install edge-tts`. Node 20+ is required.
+
+Optional, each used only by the feature named: whisper for `voice: recorded` and `dvk clean` (`brew install whisper-cpp` plus a ggml model, or faster-whisper, which runs through `uvx` on its own), `brew install yt-dlp` for `dvk style learn <URL>`, `brew install aubio` for beat detection. `dvk doctor` lists what is there.
 
 ## How it works
 
@@ -50,6 +60,7 @@ dvk doctor
 | `<name>.preview.gif` | looping preview of the main demo scene |
 | `<name>.chapters.txt` | YouTube chapter list |
 | `report.json` | per-scene start, narration, action and total durations, length fit, check result |
+| `qa.md`, `qa.json` | the quality report: score, measurements and issues with timestamps and scene ids |
 
 ## Drafting a storyboard from a repo or a URL
 
@@ -199,6 +210,114 @@ When the result runs short, it uses `long` variants, a slightly calmer read, the
 
 There is no need to write variants by hand: `--auto-variants simple` trims deterministically, and `--auto-variants llm` asks Gemini's free tier for shorter lines, falling back to `simple` if that fails. The Gemini key is read from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`, and is never printed.
 
+## Quality report
+
+`dvk build` ends with `dvk qa`, and `dvk qa [storyboard | video.mp4]` runs it on its own. It measures the finished file and writes `qa.md` and `qa.json`: a score out of 100 and a list of issues, each with a timestamp and the scene it falls in.
+
+| measure | how | default limits |
+|---|---|---|
+| loudness | EBU R128 (`ebur128`): integrated LUFS and true peak | -14 LUFS ±1.5, ≤ -1 dBTP. The mix is levelled to this target with one measured gain and a true-peak limiter |
+| caption reading speed | characters per second of every caption cue | warn / error above 20 / 25 (Latin scripts), 12 / 16 (Korean), 10 / 13 (Japanese), 9 / 12 (Chinese) |
+| caption contrast | WCAG ratio of the pixels under sampled caption boxes (text vs. plate) | ≥ 4.5:1, error below 3:1 |
+| on-screen text contrast | the same for sampled title and card text | a note below 3:1 |
+| black frames | `blackdetect` | none |
+| frozen picture | `freezedetect`; more than 5 s in a browser, desktop, terminal or video scene is a warning (a stuck loading screen) | cards and stills are expected to stand still |
+| silence | gaps of 5 s or more; 1.5 s of silence where narration should be playing is a dropout | |
+| A/V length | audio vs. video stream duration | within 0.1 s |
+
+Errors cost 15 points, warnings 5. `--strict` (or `qa: {strict: true}`) fails the build on any warning; `qa: {minScore: 80}` sets a floor; every limit can be changed under `qa:` (`loudness`, `cps`, `contrast`, `freeze`, `silence`, `av`); `qa: false` or `--no-qa` turns it off.
+
+## Idle and loading compression
+
+```yaml
+idle: { mode: speed, speed: 6 }     # top level, in a style, or per scene; `idle: cut` removes the stretch instead
+```
+
+Inside browser and desktop recordings, stretches where nothing happens are played fast (4–8× is a good range) with a small ⏩ badge, or cut. They are found two ways: long gaps between the recorder's change-only frames, and the recorder's own log of waits (page loads, `waitFor`), which also catches a loading screen whose spinner keeps the pixels moving. The scene clock is re-mapped, so cues, captions, the timeline and the cache stay in sync. Anything the narration covers stays at real time, and so do deliberate `pause:`s and the closing hold, so compression applies to waits that outlast the narration. Options: `{mode: speed | cut, speed: 6, min: 1.2 (shortest stretch, s), badge: true | false | "text"}`; `idle: false` on a scene keeps it as recorded.
+
+## Beat-synced music
+
+```yaml
+music:
+  file: ./track.mp3                 # your own file: no music is bundled
+  beatSync: { window: 0.25, pops: true }
+```
+
+The beats and tempo of the track are detected (with `aubio` when installed, otherwise a small onset detector written in plain JS on PCM decoded by ffmpeg), and every scene cut moves to the nearest beat within ±250 ms. A cut moves later by holding the outgoing scene, or earlier by giving up closing hold the scene has to spare; narration is never cut and never moves inside its scene. With `pops: true`, keyword pops that fall near a downbeat land on it and sound a little louder. `dvk beats track.mp3` prints what was detected; `dvk clicktrack click.wav --bpm 120` writes a synthetic click track to try it with.
+
+## Translation and dubbing
+
+```sh
+dvk translate storyboard.yaml --to en,ja [--glossary terms.yaml] [--dry-run] [--build]
+```
+
+Narration, captions and card text (titles, bullets, chapters, labels, pops, typed text) become language maps, written into the YAML in place with comments kept. Translation uses Gemini's free tier (`GEMINI_API_KEY`, or `google.key` in the auth file) and is cached per string. Before a string is sent, `{placeholders}`, `{{base}}`, `${VARS}`, `` `code` ``, URLs and glossary terms are replaced by tokens, and a translation is only accepted when every token comes back; otherwise the source text stays. `translate: {glossary: [Tasklet, {CLI: {ja: コマンドライン}}]}` keeps or maps product terms. Without a key the command fails with the reason and shows how to add the text by hand.
+
+Each language gets an edge-tts voice of its own: a voice pinned for one language (`ko-KR-InJoonNeural`) is swapped for the same-gender voice of the language being built, and 18 languages have defaults. A dubbed language is then fitted to the length of the original through the planner (shorter variants, a slightly faster or calmer read), so every cut lands on the same timing. Instead of running the command, set `translate: {auto: true}` and list `languages: [ko, en, ja]`: missing languages are translated in memory at build time, nothing is written.
+
+## Your own voice
+
+```yaml
+voice: recorded
+recording: ./voice/take.m4a         # one long take for the whole storyboard
+scenes:
+  - id: intro
+    narration: [Meet Tasklet., A to-do list that stays out of your way.]
+  - id: app
+    recording: [app-1.wav, app-2.wav]   # or a file per line (or one take per scene: recording: app.wav)
+```
+
+A take is transcribed with whisper word timestamps and force-aligned to the narration text, character by character, so a misheard product name or an aside between lines does not throw it off. It is cut into lines, lightly denoised and levelled, and those lines drive timing and word captions exactly as synthesized ones do. A line that was not read (or a missing file) falls back to the TTS voice, and the build says which. Needs whisper.cpp or faster-whisper for takes; a transcript you already have works too, as `<take>.words.json` (`[{text, start, end}]`).
+
+## Cleaning up a screen recording
+
+```sh
+dvk clean talk.mp4 --dry-run        # only show the proposed cuts
+dvk clean talk.mp4 [--zoom] [--lang ko] [--transcript [words.json]] [--no-captions]
+dvk clean talk.mp4 --cuts talk-clean/talk.cuts.json     # apply an edited cut list
+```
+
+For a recording you narrated yourself. It is transcribed (whisper), then cuts are proposed for filler words (um, uh, 음, 어, えーと …), retakes (a sentence started again, abandoned or repeated: the last take stays), long pauses, and idle stretches where nothing moves; a silent stretch where the screen is busy is played 4× instead. It writes `<name>.cuts.json` (editable: flip `enabled`, move times, add cuts), `<name>.otio` (the kept ranges over the original file, for an editor), `<name>.srt`, and `<name>.clean.mp4` with burned captions. `--zoom` zooms in where the on-screen activity stays in one place (typing, a form).
+
+## Learning a style from a reference video
+
+```sh
+dvk style learn reference.mp4 --name ours        # or a URL (fetched with yt-dlp, analysed, deleted)
+dvk build --styles styles/ours.yaml --style ours
+```
+
+Analysis only. The reference is measured: cut rate and whether cuts are hard or soft, dominant palette, background type, caption position, size and treatment (plate or outline; from OCR boxes on frames, the recognised text is discarded), speech rate (whisper when available, otherwise estimated from the audio level) and whether a music bed plays. The result is `styles/<name>.yaml`, a custom preset that extends the nearest built-in style, plus `<name>.notes.md` with the numbers. No frame, logo, text or audio of the reference is stored or reused.
+
+## Studio
+
+```sh
+dvk studio storyboard.yaml [--port 4173] [--lang ko] [--open]
+```
+
+A local web app for the last mile: a scene timeline with thumbnails and durations, a player for the last build and for each scene's clip, an inline editor for narration, style and duration with a live plan preview, a "re-render this scene" button (unchanged scenes come from the scene cache), and the QA issues, which jump to their timestamp when clicked. Edits are written into the YAML in place through its document model, so comments survive; an edit that would break the storyboard is refused. The server listens on 127.0.0.1 only and rejects requests with a foreign `Host` or `Origin`.
+
+## MCP server
+
+```sh
+claude mcp add dvk -- dvk mcp                                          # dvk on your PATH (npm link)
+claude mcp add dvk -- npx -y github:sysilion/demo-video-kit mcp        # or without installing (run `npx playwright install chromium` once)
+```
+
+`dvk mcp` speaks the Model Context Protocol on stdio and exposes `init_from`, `plan`, `review`, `check`, `build`, `qa`, `list_styles` and `translate`. Each tool returns a one-line summary, absolute file paths and the details as structured content. Logs go to stderr; long builds send progress notifications. For other clients: `{"mcpServers": {"dvk": {"command": "dvk", "args": ["mcp"]}}}`. Uploading is deliberately not a tool.
+
+## Publishing
+
+```sh
+dvk publish --youtube --dry-run     # show the title, description, tags and chapters; upload nothing
+dvk publish --youtube               # asks before uploading; --yes confirms up front
+dvk publish --x
+```
+
+The title, description, tags, chapters (from `<name>.chapters.txt`, when YouTube would accept them: three or more, 10 s each) and post text come from the storyboard and the last build; `publish: {title, description, tags, link, privacy, x: {text}}` overrides any of them. The summary is always shown and nothing is uploaded without `--yes` or a typed `yes` at an interactive prompt.
+
+- **YouTube**: the Data API with the OAuth device flow. Create a free OAuth client of type "TVs and Limited Input devices" in the Google Cloud console and give it as `DVK_YOUTUBE_CLIENT_ID` / `DVK_YOUTUBE_CLIENT_SECRET` or `~/.config/dvk/youtube-client.json`. The token is stored in `~/.config/dvk/youtube-token.json` (mode 0600). Privacy defaults to **private**; `--privacy unlisted|public` changes it.
+- **X**: only when API credentials are configured (`X_API_KEY`, `X_API_SECRET`, `X_ACCESS_TOKEN`, `X_ACCESS_SECRET`, or `~/.config/dvk/x.json`); otherwise it is skipped with a note.
+
 ## Rendering on GitHub Actions
 
 [`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards on every push that touches `examples/`, `templates/` or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
@@ -241,6 +360,7 @@ scenes:
 Full reference: [docs/storyboard.md](docs/storyboard.md). Examples:
 
 - [`examples/self-contained/`](examples/self-contained/storyboard.yaml): a local static page with cards, a live browser session, a step-by-step diagram, code and a terminal, in English and Korean, with length variants. No services needed except edge-tts.
+- [`examples/self-contained/storyboard-report.yaml`](examples/self-contained/storyboard-report.yaml): a slow report page with idle compression, cuts on the beat of a synthetic click track, the QA report, and English added by `dvk translate`.
 - [`examples/log-detective.yaml`](examples/log-detective.yaml): a port of a hand-written intro video, with a real app server, real CLI output, an LLM answer streamed in the browser, and secret masking.
 - [`examples/chicle.yaml`](examples/chicle.yaml): a port of the Chicle demo, in Korean. `setup:` builds synthetic media, starts a FastAPI backend with a patched network edge and a Vite frontend, and health-checks both. The storyboard also uses role selectors, clicks computed from chart axes, an API-fetched overlay and a 9:16 Shorts cut.
 
@@ -265,6 +385,9 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 - an incremental per-scene cache, so a rebuild only re-records what changed
 - an editable timeline (OpenTimelineIO and FCPXML) for finishing in Resolve or Final Cut
 - drafts from a repo or a URL (`init --from`), PR demos (`dvk pr`), macOS app windows (`desktop` scenes), and a GitHub Actions render
+- a quality report on every build, idle and loading compression, cuts on the beat of your music
+- translation and dubbing, your own recorded voice, clean-up of narrated screen recordings, styles learned from a reference
+- a local studio, an MCP server for agents, and guarded uploads to YouTube and X
 
 ## Tests
 
@@ -272,7 +395,7 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 npm test
 ```
 
-These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker, plus word-level captions, the render cache, the timeline export, the draft generator, PR demos, desktop scenes (with a mock recorder) and the mock voice. The pre-flight, review, draft, cache and PR tests drive headless Chromium against local pages; none of them needs the network.
+These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker, plus word-level captions, the render cache, the timeline export, the draft generator, PR demos, desktop scenes (with a mock recorder) and the mock voice, plus the quality report, idle compression, beat detection and alignment, translation (with a stand-in for Gemini), recorded-voice alignment, recording clean-up, style learning, the MCP server (through a client harness), the studio (driven with Playwright) and publishing (against a mock API: nothing is ever uploaded). The pre-flight, review, draft, cache and PR tests drive headless Chromium against local pages; none of them needs the network.
 
 ## License
 

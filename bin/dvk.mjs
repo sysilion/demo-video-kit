@@ -380,8 +380,13 @@ async function main() {
     case "doctor": {
       const tools = [["ffmpeg", "brew install ffmpeg", true], ["ffprobe", "brew install ffmpeg", true],
         ["tesseract", "brew install tesseract tesseract-lang  (optional, OCR check)"], ["edge-tts", "pipx install edge-tts  (or brew install uv: uvx edge-tts is used automatically)"],
-        ["uvx", "brew install uv  (runs edge-tts without installing)"], ["say", "macOS only (offline fallback voice)"], ["piper", "pipx install piper-tts  (optional)"]];
+        ["uvx", "brew install uv  (runs edge-tts without installing)"], ["say", "macOS only (offline fallback voice)"], ["piper", "pipx install piper-tts  (optional)"],
+        ["yt-dlp", "brew install yt-dlp  (optional: dvk style learn <URL>)"], ["aubio", "brew install aubio  (optional: beat detection; a built-in detector is used without it)"]];
       for (const [t, hint, req] of tools) console.log(`${has(t) ? "✓" : req ? "✗" : "-"} ${t.padEnd(10)} ${has(t) || hint}`);
+      const asr = (await import("../src/asr.mjs")).findAsr();
+      console.log(`${asr ? "✓" : "-"} whisper    ${asr ? (asr.kind === "whisper.cpp" ? `${asr.cmd} (${asr.model})` : `faster-whisper via ${asr.py.join(" ")}`) : "optional (voice: recorded, dvk clean): brew install whisper-cpp + a ggml model, or pip install faster-whisper"}`);
+      const { readGeminiKey } = await import("../src/shorten.mjs");
+      console.log(`${readGeminiKey() ? "✓" : "-"} gemini     ${readGeminiKey() ? "key found (translate, --llm, --auto-variants llm)" : "optional: GEMINI_API_KEY or google.key in the auth file (dvk translate, --llm gemini)"}`);
       const ds = desktopSupport();
       console.log(`${ds.ok ? "✓" : "-"} desktop    ${ds.ok ? `macOS window recording (${captureHelper() ? "ScreenCaptureKit helper" : "screencapture; swiftc would enable the ScreenCaptureKit helper"}); needs Screen Recording + Accessibility for this terminal` : ds.why}`);
       try { const { chromium } = await import("playwright"); console.log(`✓ chromium   ${chromium.executablePath()}`); }

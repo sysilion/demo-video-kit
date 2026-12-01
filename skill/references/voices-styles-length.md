@@ -17,6 +17,12 @@ Picks:
 
 Rate: `rate: "+5%"`. Stay between -10% and +15%. The length planner can raise it by up to 15%.
 
+### Other languages and your own voice
+
+- `dvk translate --to en,ja` adds languages; each one is read by an edge-tts voice of its own (18 languages have defaults: en, ko, ja, zh, es, fr, de, pt, it, ru, hi, id, vi, th, ar, tr, nl, pl). A voice pinned for one language (`voice: {voice: ko-KR-InJoonNeural}`) becomes the same-gender voice of the language being built; pin one per language with `voice: {ja: {voice: ja-JP-KeitaNeural}}`.
+- A dubbed language is fitted to the length of the original (shorter variants, rate within natural bounds). Give long scenes `short` variants in every language so the planner has room.
+- `voice: recorded` with `recording: take.m4a` uses the user's own voice: the take is aligned to the narration text with whisper, cut into lines, lightly denoised and levelled. Lines that were not read fall back to TTS, so ask for a retake of just those, or accept the mix.
+
 ## Styles
 
 ### Which style when
@@ -73,3 +79,7 @@ For `shorts`, browser pages render at a phone-like 1080-wide viewport, so check 
 - After recording, the build re-plans once if the real length runs over. The final length must be within ±5%; `report.json.length` says whether it was and why not.
 - `--auto-variants simple` derives short lines deterministically. `--auto-variants llm` uses the Gemini free tier (key from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`) and falls back to simple on error.
 - Several cuts in one run: `dvk build --variants 15,30,60`.
+
+## A style from a reference
+
+When the user points at a video and says "like this": `dvk style learn <file or URL> --name <x>` measures its cut rate, palette, background, caption position/size/treatment, speech rate and music, and writes `styles/<x>.yaml` plus notes. It is analysis only: nothing of the reference is copied, and the preset extends the nearest built-in style. Read the notes, adjust the preset by hand (the numbers are estimates), then build with `--styles styles/<x>.yaml --style <x>`.

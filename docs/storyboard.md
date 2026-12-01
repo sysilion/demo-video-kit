@@ -39,6 +39,12 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `music` | | `{file, volume: 0.18, duck: true, ratio, threshold}` or just a path; bring your own track |
 | `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1, platforms: [tiktok, reels, shorts] or false}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, timeline: true / false / {otio, fcpxml}, dir}`; use `false` to skip one |
 | `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex], ignoreRequests: [regex]}` (the last two filter dry-run noise: console errors, failed third-party requests) |
+| `qa` | on | the quality report at the end of a build: `{strict, minScore, loudness: {target: -14, truePeak: -1, tolerance: 1.5}, cps: {default: {warn, max}, ko: {...}}, contrast: {min: 4.5, fail: 3, samples: 8}, freeze: {max: 5}, silence: {gap: 5, dropout: 1.5}, av: {warn: 0.1, max: 0.5}}`; `qa: false` turns it off. `loudness.target` is also what the mix is levelled to |
+| `idle` | off | idle and loading compression in browser and desktop scenes: `true`, `speed`, `cut`, or `{mode: speed, speed: 6, min: 1.2, badge: true}`. Can be set in a style and per scene (`idle: false` to keep one scene as recorded). Narrated spans, `pause:`s and the closing hold are never compressed |
+| `music.beatSync` | off | `true` or `{window: 0.25, pops: false, meter: 4}`: move every cut to the nearest beat of the music within `window` seconds; `pops` puts keyword pops on downbeats |
+| `translate` | | `{auto: true, glossary: [Term, {Term: {ja: …}}], fit: true, model}`. `auto` translates missing `languages` in memory at build time; `fit` re-fits a dubbed language to the original's length. See `dvk translate` |
+| `voice: recorded`, `recording` | | your own voice: `recording: take.wav` (one take, aligned to the narration with whisper) or, per scene, `recording: [line1.wav, line2.wav]` / `recording: scene-take.wav`. `voice: {backend: recorded, tts: edge}` names the TTS used for lines that were not read; `voice: tts` on a scene keeps that scene synthesized. `recording` may be a language map |
+| `publish` | | metadata for `dvk publish`: `{title, description, summary, tags, link, privacy: private, categoryId, x: {text}}` |
 | `mask` | | regexes replaced with `••••••` in page text and terminal output |
 | `badge` | | small corner label on every scene |
 | `locale`, `timezone` | from lang | passed to the browser |
@@ -195,6 +201,19 @@ brand:
 clean:                 # redefining a built-in extends it
   transition: { duration: 0.8 }
 ```
+
+## Commands beyond build
+
+| command | |
+|---|---|
+| `dvk qa [storyboard \| video.mp4] [--strict]` | quality report: score and issues with timestamps (`qa.md`, `qa.json`) |
+| `dvk translate [storyboard] --to en,ja [--glossary f] [--dry-run] [--build]` | fill in languages with Gemini, in place |
+| `dvk studio [storyboard] [--port 4173]` | local preview and edit web app |
+| `dvk clean <recording> [--dry-run] [--zoom] [--cuts f]` | cut list and cleaned mp4 from a narrated screen recording |
+| `dvk style learn <file \| URL> --name x` | a custom preset measured from a reference video |
+| `dvk beats <music>`, `dvk clicktrack <out.wav>` | what beat sync sees; a synthetic click track |
+| `dvk mcp` | MCP server on stdio |
+| `dvk publish --youtube \| --x [--dry-run] [--yes]` | metadata and upload, behind a confirmation |
 
 ## Pre-flight and review
 
