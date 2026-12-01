@@ -1,6 +1,6 @@
 # Port of the hand-written log-detective intro (demo/build.mjs + stage.html) to a dvk storyboard.
-# Needs a log-detective checkout and its Python deps:
-#   LOGDET_ROOT=~/src/log-detective dvk build examples/log-detective.yaml
+# Needs a current log-detective checkout (watch mode; stdlib only, no Python deps):
+#   LOGDET_ROOT=~/src/log-detective LOGDET_WORK=/tmp/logdet-demo dvk build examples/log-detective.yaml
 # Optional: LOGDET_LLM, LOGDET_VECTOR, LOGDET_AUTH_FILE are passed through to the app.
 title: log-detective
 name: log-detective
@@ -23,19 +23,29 @@ pronounce:
   log-detective: log detective
   p95: P 95
 
-# The web UI, started before recording and stopped afterwards.
-server:
-  command: python3 -m logdet.cli serve --host 127.0.0.1 --port 8799
-  cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
-  url: http://127.0.0.1:8799
-  ready: http://127.0.0.1:8799/api/health
-  env:
-    PYTHONPATH: ${LOGDET_ROOT:-../log-detective}
-    LOGDET_HOME: ${LOGDET_WORK:-/tmp/logdet-demo}/home
-    LOGDET_TZ: Asia/Seoul
-    LOGDET_EMBED: hash
-    LOGDET_DISCOVER: "0"
-    LOGDET_PINECONE_NAMESPACE: demo-video
+# Every build starts from the same state: sample data ingested, the sample night replayed through
+# the watcher (so the Alerts panel has its incident), then the web UI.
+baseUrl: http://127.0.0.1:8799
+env:
+  PYTHONPATH: ${LOGDET_ROOT:-../log-detective}
+  LOGDET_HOME: ${LOGDET_WORK:-/tmp/logdet-demo}/home
+  LOGDET_TZ: Asia/Seoul
+  LOGDET_EMBED: hash
+  LOGDET_DISCOVER: "0"
+  LOGDET_PINECONE_NAMESPACE: demo-video
+setup:
+  - run: mkdir -p "${LOGDET_WORK:-/tmp/logdet-demo}"
+  - run: python3 -m logdet.cli demo --out data/sample
+    name: logdet demo (sample data)
+    cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+    creates: ${LOGDET_WORK:-/tmp/logdet-demo}/home
+  - run: python3 -m logdet.cli watch --replay --reset
+    name: logdet watch --replay
+    cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+  - start: python3 -m logdet.cli serve --host 127.0.0.1 --port 8799
+    name: web UI
+    cwd: ${LOGDET_WORK:-/tmp/logdet-demo}
+    wait: http://127.0.0.1:8799/api/health
 
 outputs:
   formats: [16x9, 9x16]
