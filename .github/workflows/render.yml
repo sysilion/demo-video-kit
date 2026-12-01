@@ -1,4 +1,4 @@
-# Renders the example storyboards and uploads the videos as artifacts.
+# Renders the example storyboards and uploads the videos as artifacts; runs the tests.
 # Free tools only: ffmpeg, Playwright/Chromium, edge-tts (no key). Every build ends with the QA report (qa.md). When the voice service cannot be
 # reached from the runner, narration falls back to a silent placeholder (DVK_TTS_FALLBACK=mock) so
 # the render still completes. Secrets are optional: GEMINI_API_KEY enables the Gemini-drafted storyboard step.
@@ -24,6 +24,11 @@ on:
     paths:
       - "examples/**"
       - "templates/**"
+      - "src/**"
+      - "bin/**"
+      - "test/**"
+      - "package.json"
+      - "package-lock.json"
       - ".github/workflows/render.yml"
 
 concurrency:
