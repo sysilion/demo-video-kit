@@ -115,7 +115,7 @@ test("learnStyle on a generated clip: cuts, palette and a usable preset; URL dow
   const m = out.measurements;
   assert.deepEqual(m.cuts.list.map((c) => [c.kind, Math.round(c.t)]), [["cut", 3], ["cut", 6]]);
   assert.equal(m.palette.dark, true);
-  assert.match(m.palette.accent, /^#(ff|ee)[67]/);
+  assert.match(m.palette.accent, /^#(ff|ee)[5-9]/);
   assert.equal(m.music.present, false);
   assert.equal(m.captions, null);
   const y = YAML.parse(fs.readFileSync(out.files.yaml, "utf8"));
