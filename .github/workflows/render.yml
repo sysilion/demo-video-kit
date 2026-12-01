@@ -82,7 +82,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium
+        run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)   # apt mirrors fail now and then: retry once
 
       - name: Install edge-tts
         run: pipx install edge-tts
@@ -163,7 +163,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)
       - name: Draft from the example site (templates; Gemini when the secret is set)
         run: |
           if [ -n "$GEMINI_API_KEY" ]; then LLM="--llm gemini"; else LLM=""; echo "No GEMINI_API_KEY secret: using the deterministic templates." >> "$GITHUB_STEP_SUMMARY"; fi
@@ -191,7 +191,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium
+      - run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)
       - run: pip install --user opentimelineio || true
       - run: npm test
 
