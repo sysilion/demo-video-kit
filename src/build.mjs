@@ -132,6 +132,40 @@ async function recordStagedScene(s, n, { sbp, browser, work, base, isPreview, wa
   return out;
 }
 
+// The up-to-date shortcut: every scene came from the cache and the last build of this folder had the
+// same inputs, its files are still there, and its check and QA passed. Returns that report, or null.
+function reuseLastBuild({ sb, scenes, buildKey, reportFile, check, qa, isPreview, t00, log }) {
+  if (!fs.existsSync(reportFile)) return null;
+  const prev = readJson(reportFile);
+  const files = Object.values(prev?.files || {});
+  const same = prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok) && (!qa || isPreview || sb.qa === false || (prev.qa && (prev.qa.ok && (qa !== "strict" || prev.qa.strict))));
+  if (!same) return null;
+  const seconds = round((Date.now() - t00) / 1000);
+  // measured: how long the last full build of this directory took, minus this run
+  const saved = round(Math.max(0, (prev.cache.fullBuildSeconds ?? prev.seconds ?? 0) - seconds));
+  const report = { ...prev, seconds, cache: { ...prev.cache, enabled: true, hits: scenes.length, misses: 0, reused: scenes.map((s) => s.id), recorded: [],
+    uncacheable: [], saved, upToDate: true } };
+  fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+  const main = prev.files[masterAspect(sb.video)] || firstMp4(prev.files);
+  log(`4/6 assemble: nothing changed, outputs are up to date`);
+  log(`6/6 done in ${seconds}s: ${main} (${fmtClock(prev.total)}, ${prev.total.toFixed(1)}s)`);
+  printTable(report, log);
+  log(`  cache: ${scenes.length}/${scenes.length} scenes reused, assembly${check ? " and check" : ""} skipped; saved ~${saved.toFixed(0)}s (--no-cache to rebuild)\n`);
+  return report;
+}
+
+// The audio clips of the editable timeline: narration lines, sound effects, the looped music file.
+function timelineAudio({ sb, scenes, narr, starts, lines, total }) {
+  const au = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ kind: "narration", file: c.wav, at: starts[i] + c.start, duration: c.end - c.start,
+    mediaDuration: c.end - c.start, name: c.text || c.said || s.id, scene: s.id })));
+  for (const l of lines.filter((l) => l.sfx)) { const d = probeDuration(l.wav); au.push({ kind: "sfx", file: l.wav, at: l.at, duration: d, mediaDuration: d, name: l.sfx, volume: l.volume }); }
+  if (sb.music?.file && fs.existsSync(sb.music.file)) {
+    const md = probeDuration(sb.music.file);
+    for (let at = 0; md > 0.5 && at < total - 0.1; at += md) au.push({ kind: "music", file: sb.music.file, at, duration: Math.min(md, total - at), mediaDuration: md, name: path.basename(sb.music.file), volume: sb.music.volume });
+  }
+  return au;
+}
+
 // fitted: the target is a dubbed language's fit to the original length, not a cut of its own (same output folder)
 export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
@@ -288,24 +322,8 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       scenes.map((s) => [s.id, recs[s.id].key, s.transition, s.priority, s.chapter, s.lines, round(pads[s.id])]), target ?? null, sb.title, sb.captions,
       sb.music ? [sb.music, fingerprintPath(sb.music.file)] : null, sb.outputs, sb.sfx, sb.safeZones, sb.check, sb.loudness, sb.qa ?? null, fast, isPreview) : null;
     const reportFile = path.join(dir, "report.json");
-    if (buildKey && scenes.every((s) => recs[s.id].cachedSeg) && fs.existsSync(reportFile)) {
-      const prev = readJson(reportFile);
-      const files = Object.values(prev?.files || {});
-      if (prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok) && (!qa || isPreview || sb.qa === false || (prev.qa && (prev.qa.ok && (qa !== "strict" || prev.qa.strict))))) {
-        const seconds = round((Date.now() - t00) / 1000);
-        // measured: how long the last full build of this directory took, minus this run
-        const saved = round(Math.max(0, (prev.cache.fullBuildSeconds ?? prev.seconds ?? 0) - seconds));
-        const report = { ...prev, seconds, cache: { ...prev.cache, enabled: true, hits: scenes.length, misses: 0, reused: scenes.map((s) => s.id), recorded: [],
-          uncacheable: [], saved, upToDate: true } };
-        fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
-        const main = prev.files[masterAspect(sb.video)] || firstMp4(prev.files);
-        log(`4/6 assemble: nothing changed, outputs are up to date`);
-        log(`6/6 done in ${seconds}s: ${main} (${fmtClock(prev.total)}, ${prev.total.toFixed(1)}s)`);
-        printTable(report, log);
-        log(`  cache: ${scenes.length}/${scenes.length} scenes reused, assembly${check ? " and check" : ""} skipped; saved ~${saved.toFixed(0)}s (--no-cache to rebuild)\n`);
-        return report;
-      }
-    }
+    const upToDate = buildKey && scenes.every((s) => recs[s.id].cachedSeg) ? reuseLastBuild({ sb, scenes, buildKey, reportFile, check, qa, isPreview, t00, log }) : null;
+    if (upToDate) return upToDate;
 
     log("4/6 assemble");
     const segs = await Promise.all(scenes.map(async (s) => {
@@ -449,13 +467,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     const tlCfg = sb.outputs.timeline;
     if (!isPreview && tlCfg !== false) {
       try {
-        const au = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ kind: "narration", file: c.wav, at: tl.starts[i] + c.start, duration: c.end - c.start,
-          mediaDuration: c.end - c.start, name: c.text || c.said || s.id, scene: s.id })));
-        for (const l of lines.filter((l) => l.sfx)) { const d = probeDuration(l.wav); au.push({ kind: "sfx", file: l.wav, at: l.at, duration: d, mediaDuration: d, name: l.sfx, volume: l.volume }); }
-        if (sb.music?.file && fs.existsSync(sb.music.file)) {
-          const md = probeDuration(sb.music.file);
-          for (let at = 0; md > 0.5 && at < total - 0.1; at += md) au.push({ kind: "music", file: sb.music.file, at, duration: Math.min(md, total - at), mediaDuration: md, name: path.basename(sb.music.file), volume: sb.music.volume });
-        }
+        const au = timelineAudio({ sb, scenes, narr, starts: tl.starts, lines, total });
         const mSize = formatSize(mAspect, sb.video);
         const ex = exportTimeline({ dir, name: sb.name, title: sb.title, lang: sb.lang, size: mSize, fps, total,
           scenes: segs.map((g, i) => ({ id: g.id, file: g.file, start: tl.starts[i], duration: g.duration, title: typeof scenes[i].chapter === "string" ? scenes[i].chapter : g.id })),
