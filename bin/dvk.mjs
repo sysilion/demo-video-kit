@@ -22,6 +22,7 @@ import { autoTranslate, translateFile, TranslateError } from "../src/translate.m
 import { estimateTimeline } from "../src/review.mjs";
 import YAML from "yaml";
 import { clean } from "../src/clean.mjs";
+import { learnStyle } from "../src/stylelearn.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -61,6 +62,10 @@ usage:
                                       with safe zones, in seconds, before the full render
   dvk plan [storyboard] --duration 30 [--style ..] [--auto-variants ..]   fitted timeline, no rendering
   dvk styles                          list style presets
+  dvk style learn <video file | URL> --name my-style [--out styles] [--no-asr]
+                                      measure a reference video (cut rate, palette, background, caption position/size/
+                                      treatment, speech rate, music) and write a custom preset YAML + notes. Analysis only:
+                                      URLs are fetched with yt-dlp into a temp folder that is deleted; nothing is copied
   dvk preview <scene>[,scene] [storyboard] [--lang ko]   fast half-res render of some scenes
   dvk check [storyboard] [--lang ko] [--no-ocr]          re-run verification on the last build
   dvk check --dry-run [storyboard]    pre-flight: run browser actions fast, report missing selectors,
@@ -226,6 +231,11 @@ async function main() {
       const dir = path.join(outDir(sb, { target: sb.length }), "review");
       const r = await review(sb, { scenes, dir, startServers, captureTerminal });
       if (r.problems.length) process.exit(1);
+      return;
+    }
+    case "style": {
+      if (pos[0] !== "learn" || !pos[1]) throw new Error("usage: dvk style learn <video file or URL> --name my-style [--out styles]");
+      await learnStyle(pos[1], { name: flags.name === true ? undefined : flags.name, out: flags.out || "styles", asr: !flags["no-asr"] });
       return;
     }
     case "styles": {
