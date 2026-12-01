@@ -1,5 +1,5 @@
 # Renders the example storyboards and uploads the videos as artifacts.
-# Free tools only: ffmpeg, Playwright/Chromium, edge-tts (no key). When the voice service cannot be
+# Free tools only: ffmpeg, Playwright/Chromium, edge-tts (no key). Every build ends with the QA report (qa.md). When the voice service cannot be
 # reached from the runner, narration falls back to a silent placeholder (DVK_TTS_FALLBACK=mock) so
 # the render still completes. Secrets are optional: GEMINI_API_KEY enables the Gemini-drafted storyboard step.
 name: render
@@ -47,7 +47,7 @@ jobs:
           if [ -n "$SB" ]; then
             echo "matrix={\"include\":[{\"name\":\"custom\",\"storyboard\":\"$SB\",\"lang\":\"${SB_LANG:-en}\"}]}" >> "$GITHUB_OUTPUT"
           else
-            echo 'matrix={"include":[{"name":"tasklet-en","storyboard":"examples/self-contained/storyboard.yaml","lang":"en"},{"name":"tasklet-ko","storyboard":"examples/self-contained/storyboard.yaml","lang":"ko"},{"name":"tasklet-casual-ko","storyboard":"examples/self-contained/storyboard-casual.yaml","lang":"ko"}]}' >> "$GITHUB_OUTPUT"
+            echo 'matrix={"include":[{"name":"tasklet-en","storyboard":"examples/self-contained/storyboard.yaml","lang":"en"},{"name":"tasklet-ko","storyboard":"examples/self-contained/storyboard.yaml","lang":"ko"},{"name":"tasklet-casual-ko","storyboard":"examples/self-contained/storyboard-casual.yaml","lang":"ko"},{"name":"tasklet-report-ko","storyboard":"examples/self-contained/storyboard-report.yaml","lang":"ko"}]}' >> "$GITHUB_OUTPUT"
           fi
 
   render:
@@ -99,6 +99,10 @@ jobs:
 
       - run: node bin/dvk.mjs doctor
 
+      # the report example syncs its cuts to music: a synthetic click track stands in (no music is bundled)
+      - name: Synthetic click track
+        run: node bin/dvk.mjs clicktrack examples/self-contained/click.wav --bpm 120 --seconds 16
+
       - name: Build ${{ matrix.storyboard }} (${{ matrix.lang }})
         env:
           SB: ${{ matrix.storyboard }}
@@ -113,9 +117,9 @@ jobs:
           const fs = require("fs"), path = require("path");
           const find = (d, out = []) => { for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) { const p = path.join(d, e.name);
             if (e.isDirectory() && !["node_modules", ".git", "work"].includes(e.name)) find(p, out); else if (e.name === "report.json") out.push(p); } return out; };
-          console.log("| video | length | voice | scenes | check |\n|---|---|---|---|---|");
+          console.log("| video | length | voice | scenes | check | QA |\n|---|---|---|---|---|---|");
           for (const f of find(".")) { const r = JSON.parse(fs.readFileSync(f, "utf8"));
-            console.log(`| ${path.relative(".", path.dirname(f))} | ${r.total.toFixed(1)}s | ${r.voice.backend}:${r.voice.voice} | ${r.scenes.length} | ${r.check ? (r.check.ok ? "passed" : "FAILED") : "-"} |`); }
+            console.log(`| ${path.relative(".", path.dirname(f))} | ${r.total.toFixed(1)}s | ${r.voice.backend}:${r.voice.voice} | ${r.scenes.length} | ${r.check ? (r.check.ok ? "passed" : "FAILED") : "-"} | ${r.qa ? `${r.qa.score}/100 (${r.qa.counts.error} errors, ${r.qa.counts.warn} warnings)` : "-"} |`); }
           JS
           if grep -q "falling back to mock" build.log 2>/dev/null; then echo "Narration fell back to the silent mock voice (edge-tts unreachable from this runner)." >> "$GITHUB_STEP_SUMMARY"; fi
 
@@ -134,6 +138,8 @@ jobs:
             **/out/**/*.thumbnail.png
             **/out/**/*.chapters.txt
             **/out/**/report.json
+            **/out/**/qa.md
+            **/out/**/qa.json
             **/out/**/timeline/*.otio
             **/out/**/timeline/*.fcpxml
             build.log
