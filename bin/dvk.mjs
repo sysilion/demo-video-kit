@@ -21,6 +21,7 @@ import { runQa } from "../src/qa.mjs";
 import { autoTranslate, translateFile, TranslateError } from "../src/translate.mjs";
 import { estimateTimeline } from "../src/review.mjs";
 import YAML from "yaml";
+import { clean } from "../src/clean.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -46,6 +47,11 @@ usage:
                                       code and glossary terms are kept) and write the language maps into the YAML.
                                       Each language gets a matching edge-tts voice and is re-fitted to the original length.
                                       Or set  translate: {auto: true}  and list  languages: [ko, en, ja]
+  dvk clean <recording.mp4> [--dry-run] [--transcript [words.json]] [--lang en] [--zoom [1.6]] [--no-captions]
+            [--cuts edited.cuts.json] [--out dir]
+                                      clean up a screen recording you narrated: whisper transcript, then cuts for filler
+                                      words, retakes, long pauses and idle stretches → an editable cut list (JSON + OTIO)
+                                      and a cleaned mp4 with captions. --dry-run only shows the proposed cuts
   dvk qa [storyboard | video.mp4] [--lang ko] [--strict]   quality report for the last build: loudness (-14 LUFS /
                                       -1 dBTP), caption reading speed, contrast, black and frozen frames, silence
                                       gaps, A/V mismatch → score + issues with timestamps (qa.json, qa.md)
@@ -73,6 +79,9 @@ for (let i = 0; i < argv.length; i++) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
     else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music"].includes(k)) flags[k] = argv[++i];
+    // flags that may or may not take a value: --transcript [words.json], --zoom [1.8]
+    else if (k === "transcript" && /\.(json)$/i.test(argv[i + 1] || "")) flags[k] = argv[++i];
+    else if (k === "zoom" && /^\d+(\.\d+)?$/.test(argv[i + 1] || "")) flags[k] = parseFloat(argv[++i]);
     else flags[k] = true;
   } else pos.push(a);
 }
@@ -264,6 +273,12 @@ async function main() {
         const target = sb.length ?? Math.round(ref.total * 10) / 10;
         await build(sb, { target, check: !flags["no-check"], cache: !flags["no-cache"], qa: !flags["no-qa"] });
       } else console.log(`next: dvk build ${f} --lang ${r.to.join(" | ")}   (add --duration ${Math.round(ref.total)} to fit the ${r.from} length, or run dvk translate --build)`);
+      return;
+    }
+    case "clean": {
+      if (!pos[0]) throw new Error("usage: dvk clean <recording.mp4> [--dry-run] [--transcript [words.json]] [--zoom] [--cuts file.json]");
+      await clean(pos[0], { out: flags.out, lang: flags.lang, dryRun: !!flags["dry-run"], zoom: flags.zoom, captions: flags["no-captions"] ? false : undefined,
+        transcript: typeof flags.transcript === "string" ? flags.transcript : undefined, writeTranscript: flags.transcript === true, cuts: flags.cuts });
       return;
     }
     case "qa": {
