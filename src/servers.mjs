@@ -10,11 +10,14 @@ const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "
 
 // Static file server for `serve: ./site` → {{base}} in URLs.
 export function serveStatic(dir) {
+  const root = path.resolve(dir);
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
-      let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
-      let f = path.join(dir, p);
-      if (!f.startsWith(dir)) { res.writeHead(403).end(); return; }
+      let p;
+      try { p = decodeURIComponent(new URL(req.url, "http://x").pathname); } catch { res.writeHead(400).end(); return; }
+      let f = path.join(root, p);
+      // inside the served folder only ("site-private" also starts with "site": compare whole path segments)
+      if (f !== root && !f.startsWith(root + path.sep)) { res.writeHead(403).end(); return; }
       if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, "index.html");
       if (!fs.existsSync(f)) { res.writeHead(404).end("not found"); return; }
       res.writeHead(200, { "content-type": MIME[path.extname(f)] || "application/octet-stream" });

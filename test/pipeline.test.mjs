@@ -202,3 +202,22 @@ test("addShortVariants: simple trimming, and the Gemini path (request shape, cac
     if (saved.k !== undefined) process.env.GEMINI_API_KEY = saved.k;
   }
 });
+
+test("serveStatic: stays inside its directory, and survives a malformed URL", async () => {
+  const d = tmp();
+  fs.mkdirSync(path.join(d, "site"));
+  fs.mkdirSync(path.join(d, "site-private"));
+  fs.writeFileSync(path.join(d, "site", "index.html"), "home");
+  fs.writeFileSync(path.join(d, "site-private", "key.txt"), "secret");
+  fs.writeFileSync(path.join(d, "top.txt"), "secret");
+  const s = await serveStatic(path.join(d, "site"));
+  try {
+    // an encoded slash survives URL normalization; a sibling folder sharing the name prefix must not be reachable
+    let r = await fetch(`${s.url}/..%2fsite-private/key.txt`);
+    assert.equal(r.status, 403);
+    assert.notEqual(await r.text(), "secret");
+    assert.equal((await fetch(`${s.url}/..%2ftop.txt`)).status, 403);
+    assert.equal((await fetch(`${s.url}/%zz`)).status, 400);
+    assert.equal(await (await fetch(`${s.url}/`)).text(), "home", "still serving after the bad requests");
+  } finally { s.close(); }
+});
