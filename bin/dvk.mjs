@@ -17,6 +17,7 @@ import { pronounce } from "../src/storyboard.mjs";
 import { listVoices } from "../src/tts/index.mjs";
 import { has } from "../src/util.mjs";
 import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
+import { runQa } from "../src/qa.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -36,6 +37,10 @@ usage:
             [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
             [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
+            [--strict] [--no-qa]                  the quality report runs last; --strict fails the build on any warning
+  dvk qa [storyboard | video.mp4] [--lang ko] [--strict]   quality report for the last build: loudness (-14 LUFS /
+                                      -1 dBTP), caption reading speed, contrast, black and frozen frames, silence
+                                      gaps, A/V mismatch → score + issues with timestamps (qa.json, qa.md)
   dvk cache [storyboard]              what the render cache holds
   dvk cache clean [storyboard] [--all]   drop cached scene recordings and dry runs (--all: narration, LLM, SFX too)
   dvk review [storyboard] [--style ..] [--duration ..] [--only a,b]   contact sheet of key frames + cuts
@@ -138,7 +143,8 @@ async function main() {
         for (const target of targets) {
           const sb = load(pos[0], lang);
           try {
-            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"], cache: !flags["no-cache"] });
+            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"], cache: !flags["no-cache"],
+              qa: flags["no-qa"] || flags.only ? false : flags.strict ? "strict" : true });
             summary.push(r);
           } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); summary.push(e.report); failed = true; }
         }
@@ -201,6 +207,18 @@ async function main() {
       const dir = outDir(sb, { target: sb.length });
       if (!fs.existsSync(path.join(dir, "report.json"))) throw new Error(`no build found in ${dir}; run dvk build first`);
       const r = await runCheck(sb, { dir, ocr: flags["no-ocr"] ? false : undefined });
+      if (!r.ok) process.exit(1);
+      return;
+    }
+    case "qa": {
+      if (pos[0] && /\.(mp4|mov|mkv|webm)$/i.test(pos[0])) {
+        const r = await runQa({ video: path.resolve(pos[0]), lang: flags.lang || "en", strict: !!flags.strict });
+        console.log(JSON.stringify({ score: r.score, counts: r.counts, metrics: r.metrics }, null, 2));
+        if (!r.ok) process.exit(1);
+        return;
+      }
+      const sb = load(pos[0], flags.lang);
+      const r = await runQa({ dir: outDir(sb, { target: sb.length }), config: sb.qa || {}, strict: !!flags.strict || sb.qa?.strict });
       if (!r.ok) process.exit(1);
       return;
     }

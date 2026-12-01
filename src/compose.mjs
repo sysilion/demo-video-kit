@@ -4,6 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { FORMATS } from "./storyboard.mjs";
 import { chunkCue } from "./captions.mjs";
+import { spawnSync } from "node:child_process";
 import { filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
 
 const X264 = (fast) => ["-c:v", "libx264", "-preset", fast ? "veryfast" : "medium", "-crf", fast ? "24" : "18", "-pix_fmt", "yuv420p"];
@@ -66,7 +67,29 @@ export async function joinSegments(segs, transitions, starts, out, { fps, fast }
 
 // Place every narration line at its absolute time, normalize loudness, optionally add
 // music that ducks under the voice (sidechain compression).
-export async function mixAudio(lines, total, out, { music, workDir }) {
+export async function mixAudio(lines, total, out, { music, workDir, loudness = { target: -14, truePeak: -1 } }) {
+  const mixed = path.join(workDir, "mix.wav");
+  await mixRaw(lines, total, mixed, { music, workDir, loudness });
+  await levelTo(mixed, out, loudness);
+  return out;
+}
+
+// Measure the finished mix (EBU R128) and apply one static gain so it lands on the target; a limiter
+// holds the true peak. Static gain keeps the dynamics the mix already has.
+export async function levelTo(src, out, { target = -14, truePeak = -1 } = {}) {
+  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", src, "-af", "ebur128=peak=true:framelog=verbose", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 << 20 });
+  const sum = String(r.stderr).slice(String(r.stderr).lastIndexOf("Summary:"));
+  const I = parseFloat(/I:\s+(-?[\d.]+)\s+LUFS/.exec(sum)?.[1] ?? "NaN");
+  if (!Number.isFinite(I) || I <= -69) { fs.copyFileSync(src, out); return { gain: 0, measured: null }; }   // silence: nothing to level
+  const gain = Math.max(-20, Math.min(20, target - I));
+  const limit = Math.min(1, 10 ** ((truePeak - 0.6) / 20));
+  // the limiter works on 4x oversampled audio so inter-sample peaks stay under the ceiling
+  await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-af",
+    `volume=${gain.toFixed(2)}dB,aresample=192000,alimiter=limit=${limit.toFixed(4)}:level=disabled:attack=3:release=60,aresample=48000`, "-ar", "48000", out]);
+  return { gain, measured: I };
+}
+
+async function mixRaw(lines, total, out, { music, workDir, loudness }) {
   const voice = path.join(workDir, "narration.wav");
   if (!lines.length) {
     await run("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=stereo", "-t", total.toFixed(3), voice]);
@@ -78,7 +101,7 @@ export async function mixAudio(lines, total, out, { music, workDir }) {
     const filter = parts.join(";\n") + ";\n" + lines.map((_, i) => `[d${i}]`).join("") +
       // bounded pad (not apad + atrim): an endless apad feeding loudnorm occasionally never terminated
       `amix=inputs=${lines.length}:normalize=0:dropout_transition=0,apad=whole_dur=${total.toFixed(3)},atrim=0:${total.toFixed(3)},` +
-      `loudnorm=I=-16:TP=-1.5:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]`;
+      `loudnorm=I=${loudness.target}:TP=${Math.min(-1.5, loudness.truePeak - 0.5)}:LRA=11,aresample=48000,aformat=channel_layouts=stereo[a]`;
     fs.writeFileSync(filterFile, filter);
     await run("ffmpeg", ["-y", "-v", "error", ...lines.flatMap((l) => ["-i", l.wav]), ...filterScriptArgs(filterFile),
       "-map", "[a]", "-t", total.toFixed(3), voice]);

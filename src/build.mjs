@@ -20,6 +20,7 @@ import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
+import { runQa } from "./qa.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
   SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
@@ -189,7 +190,7 @@ function numberSteps(scenes) {
   });
 }
 
-export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants, cache = true, desktop = {} } = {}) {
+export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
@@ -321,13 +322,13 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     // the assembly inputs (captions, music, outputs, check) are identical → the files are up to date.
     const buildKey = useCache && scenes.every((s) => recs[s.id].key) ? digest(codeFingerprint(),
       scenes.map((s) => [s.id, recs[s.id].key, s.transition, s.priority, s.chapter, s.lines, round(pads[s.id])]), target ?? null, sb.title, sb.captions,
-      sb.music ? [sb.music, fingerprintPath(sb.music.file)] : null, sb.outputs, sb.sfx, sb.safeZones, sb.check, fast, isPreview) : null;
+      sb.music ? [sb.music, fingerprintPath(sb.music.file)] : null, sb.outputs, sb.sfx, sb.safeZones, sb.check, sb.loudness, sb.qa ?? null, fast, isPreview) : null;
     const reportFile = path.join(dir, "report.json");
     if (buildKey && scenes.every((s) => recs[s.id].cachedSeg) && fs.existsSync(reportFile)) {
       let prev = null;
       try { prev = JSON.parse(fs.readFileSync(reportFile, "utf8")); } catch {}
       const files = Object.values(prev?.files || {});
-      if (prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok)) {
+      if (prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok) && (!qa || isPreview || sb.qa === false || (prev.qa && (prev.qa.ok && (qa !== "strict" || prev.qa.strict))))) {
         const seconds = round((Date.now() - t00) / 1000);
         // measured: how long the last full build of this directory took, minus this run
         const saved = round(Math.max(0, (prev.cache.fullBuildSeconds ?? prev.seconds ?? 0) - seconds));
@@ -384,7 +385,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume, sfx: e.name });
     if (sfx.length) log(`   sound effects: ${sfx.length} (${[...new Set(sfx.map((e) => e.name))].join(", ")})`);
     const audio = path.join(work, "audio.m4a.wav");
-    await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work });
+    await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work, loudness: sb.loudness });
 
     // captions (tutorial-style persistent captions stay up until the next line)
     let placed = placeCues(scenes.map((s) => narr[s.id].cues), tl.starts).filter((c) => c.text);
@@ -394,6 +395,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       return { ...c, end: round(Math.max(c.end, next && next.scene === c.scene ? next.start - 0.05 : sceneEnd)) };
     });
     const outputs = { files: {} };
+    let qaIn = {};
     const stem = path.join(dir, sb.name);
     const srtCues = captionCuesFor(placed, sb.captions.maxChars);
     if (sb.captions.srt !== false) fs.writeFileSync(`${stem}.srt`, toSRT(srtCues)), (outputs.files.srt = `${stem}.srt`);
@@ -451,6 +453,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
           if (z) safety.push({ format: fmt.aspect, kind: "caption", text: c.text.slice(0, 40), t: c.start, platform: z.platform, zone: z.name });
         }
       }
+      if (fmt.aspect === mAspect) qaIn = { size, captionBoxes: caps.map((c) => ({ start: c.start, end: c.end, text: c.text, x: Math.round((size.w - c.w) / 2), y: size.h - c.h - layout.captionBottom, w: c.w, h: c.h })) };
       const file = fmt.aspect === mAspect ? `${stem}.mp4` : `${stem}-${fmt.aspect}.mp4`;
       await renderFormat({ master, audio, out: file, size, layout, captions: track ? [] : caps, captionTrack: track, chapterMeta, fast, workDir: work, fps });
       outputs.files[fmt.aspect] = file;
@@ -517,6 +520,12 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     }]));
     fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify(report, null, 2));
     fs.writeFileSync(path.join(work, "texts.json"), JSON.stringify(texts, null, 2));
+    // what `dvk qa` needs besides the file itself: caption cues and boxes, narration windows, on-screen text boxes
+    fs.writeFileSync(path.join(work, "qa-inputs.json"), JSON.stringify({ video: main, ...qaIn,
+      captions: srtCues.map((c) => ({ start: c.start, end: c.end, text: c.lines.join(" ") })),
+      narration: voice.backend === "mock" ? [] : scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ start: round(tl.starts[i] + c.start), end: round(tl.starts[i] + c.end), scene: s.id }))),
+      textBoxes: scenes.flatMap((s, i) => (recs[s.id].boxes || []).filter((b) => b.kind === "text").map((b) => ({ ...b, t: round(tl.starts[i] + b.t) }))),
+    }, null, 2));
     log(`6/6 done in ${report.seconds}s: ${main} (${fmtClock(total)}, ${total.toFixed(1)}s)`);
     printTable(report, log);
     if (report.length) {
@@ -539,6 +548,15 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       if (report.cache.enabled) report.cache.fullBuildSeconds = round(report.seconds + report.cache.saved);
       fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify(report, null, 2));
       if (!res.ok) { const e = new Error(`check failed: ${res.problems.length} problem(s)`); e.report = report; throw e; }
+    }
+    // quality report (loudness, reading speed, contrast, black/frozen frames, silence); --strict fails the build
+    if (qa && !isPreview && sb.qa !== false) {
+      const q = await runQa({ dir, config: sb.qa, strict: qa === "strict" || sb.qa?.strict, log });
+      report.qa = { score: q.score, counts: q.counts, ok: q.ok, strict: q.strict, files: q.files };
+      Object.assign(report.files, { qa: q.files.markdown });
+      report.seconds = round((Date.now() - t00) / 1000);
+      fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify(report, null, 2));
+      if (!q.ok) { const e = new Error(`qa failed: score ${q.score}/100, ${q.counts.error} error(s), ${q.counts.warn} warning(s)`); e.report = report; throw e; }
     }
     return report;
   } finally {
