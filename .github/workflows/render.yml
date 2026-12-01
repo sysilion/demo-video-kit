@@ -70,8 +70,12 @@ jobs:
 
       - name: System packages (ffmpeg, CJK fonts, OCR)
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk fonts-noto-color-emoji tesseract-ocr tesseract-ocr-kor libxml2-utils
+          # Ubuntu mirrors on hosted runners time out now and then: three attempts
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=3 ffmpeg fonts-noto-cjk fonts-noto-color-emoji tesseract-ocr tesseract-ocr-kor libxml2-utils; then break; fi
+            if [ "$i" = 3 ]; then exit 1; fi
+            echo "apt failed (attempt $i), retrying in 30s"; sleep 30
+          done
 
       - run: npm ci
 
@@ -82,7 +86,7 @@ jobs:
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
 
       - name: Install Chromium
-        run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)   # apt mirrors fail now and then: retry once
+        run: for i in 1 2 3; do npx playwright install --with-deps chromium && break; if [ "$i" = 3 ]; then exit 1; fi; echo "browser install failed (attempt $i), retrying in 30s"; sleep 30; sudo apt-get update -qq || true; done
 
       - name: Install edge-tts
         run: pipx install edge-tts
@@ -163,7 +167,7 @@ jobs:
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)
+      - run: for i in 1 2 3; do npx playwright install --with-deps chromium && break; if [ "$i" = 3 ]; then exit 1; fi; echo "browser install failed (attempt $i), retrying in 30s"; sleep 30; sudo apt-get update -qq || true; done
       - name: Draft from the example site (templates; Gemini when the secret is set)
         run: |
           if [ -n "$GEMINI_API_KEY" ]; then LLM="--llm gemini"; else LLM=""; echo "No GEMINI_API_KEY secret: using the deterministic templates." >> "$GITHUB_STEP_SUMMARY"; fi
@@ -185,13 +189,19 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-cjk libxml2-utils
+      - name: System packages
+        run: |
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=3 ffmpeg fonts-noto-cjk libxml2-utils; then break; fi
+            if [ "$i" = 3 ]; then exit 1; fi
+            echo "apt failed (attempt $i), retrying in 30s"; sleep 30
+          done
       - run: npm ci
       - uses: actions/cache@v4
         with:
           path: ~/.cache/ms-playwright
           key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
-      - run: npx playwright install --with-deps chromium || (sleep 20 && sudo apt-get update -qq && npx playwright install --with-deps chromium)
+      - run: for i in 1 2 3; do npx playwright install --with-deps chromium && break; if [ "$i" = 3 ]; then exit 1; fi; echo "browser install failed (attempt $i), retrying in 30s"; sleep 30; sudo apt-get update -qq || true; done
       - run: pip install --user opentimelineio || true
       - run: npm test
 
