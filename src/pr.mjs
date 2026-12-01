@@ -9,7 +9,7 @@ import os from "node:os";
 import path from "node:path";
 import YAML from "yaml";
 import { applyLlm, crawlSite, findRoutes, nearPath, pageScene, scanRepo } from "./draft.mjs";
-import { readGeminiKey } from "./shorten.mjs";
+import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
 import { firstLine, sh } from "./util.mjs";
 
 const git = (repo, args, run = sh) => run("git", ["-C", repo, ...args]).replace(/\s+$/, "");
@@ -210,7 +210,7 @@ export function postComment(target, bodyFile, { run = sh, upload = [], tag } = {
   return { assetsUrl, post: () => run("gh", ["pr", "comment", String(number), "--repo", repo, "--body-file", bodyFile]).trim() };
 }
 
-async function geminiPr(a, draft, { lang, authFile, model = "gemini-2.5-flash-lite", fetchImpl = fetch }) {
+async function geminiPr(a, draft, { lang, authFile, model = GEMINI_MODEL, fetchImpl = fetch }) {
   const key = readGeminiKey(authFile);
   if (!key) return { ok: false, why: "no Gemini key" };
   const slots = Object.fromEntries(draft.storyboard.scenes.map((s) => [s.id, { type: s.type, lines: s.narration.length, current: s.narration }]));
@@ -219,11 +219,9 @@ async function geminiPr(a, draft, { lang, authFile, model = "gemini-2.5-flash-li
     `Write the narration for each scene: short spoken sentences, at most 12 words, EXACTLY the given number of lines.\n${JSON.stringify(slots)}\n` +
     `Answer with only JSON: {"scenes": {"<id>": {"narration": ["..."]}}}`;
   try {
-    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, { method: "POST",
-      headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, responseMimeType: "application/json" } }), signal: AbortSignal.timeout(45000) });
+    const res = await geminiRequest(prompt, { key, model, fetchImpl, temperature: 0.4, timeout: 45000 });
     if (!res.ok) return { ok: false, why: `gemini HTTP ${res.status}` };
-    return applyLlm(draft, JSON.parse((await res.json()).candidates?.[0]?.content?.parts?.[0]?.text ?? "null"));
+    return applyLlm(draft, await geminiAnswer(res));
   } catch (e) { return { ok: false, why: `gemini: ${firstLine(e)}` }; }
 }
 

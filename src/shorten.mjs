@@ -3,8 +3,8 @@
 //   simple: deterministic trimming (first sentence, drop asides and trailing clauses)
 //   llm:    Gemini (free tier) rewrite, cached; falls back to simple on any failure
 import fs from "node:fs";
-import os from "node:os";
 import path from "node:path";
+import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
 import { splitSentences } from "./timing.mjs";
 import { hash, mkdirp } from "./util.mjs";
 
@@ -33,35 +33,21 @@ export const shortenSimple = (lines) => lines.map((l) => {
   return { text, say: text === l.text ? l.say : shortenLine(l.say), caption: l.caption == null ? null : text };
 });
 
-export function readGeminiKey(authFile) {
-  const f = authFile || process.env.DVK_AUTH_FILE || path.join(os.homedir(), "proj", "auth.json");
-  if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
-  if (!fs.existsSync(f)) return null;
-  try {
-    const j = JSON.parse(fs.readFileSync(f, "utf8"));
-    return j.google?.key || j.gemini?.key || null;
-  } catch { return null; }
-}
+export { readGeminiKey };   // its home is gemini.mjs; kept here for existing importers
 
 async function geminiShorten(lines, lang, key, model) {
   const prompt = `You edit voice-over narration for a product demo video. Rewrite each line to be about 40-60% shorter, ` +
     `keeping the same language (${lang}), meaning, product names and numbers. Keep the same number of lines, in order. ` +
     `Answer with only a JSON array of strings.\n\n${JSON.stringify(lines.map((l) => l.text))}`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: "application/json" } }),
-    signal: AbortSignal.timeout(30000),
-  });
+  const res = await geminiRequest(prompt, { key, model });
   if (!res.ok) throw new Error(`gemini HTTP ${res.status}`);
-  const j = await res.json();
-  const out = JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text ?? "null");
+  const out = await geminiAnswer(res);
   if (!Array.isArray(out) || out.length !== lines.length || out.some((x) => typeof x !== "string" || !x.trim())) throw new Error("gemini: bad shape");
   return out.map((t) => t.trim());
 }
 
 // Adds `short` (and keeps medium) to scenes that have no variants. Mutates scenes.
-export async function addShortVariants(scenes, { mode = "simple", lang = "en", cacheDir, authFile, model = "gemini-2.5-flash-lite", log = () => {}, pronounce = (t) => t } = {}) {
+export async function addShortVariants(scenes, { mode = "simple", lang = "en", cacheDir, authFile, model = GEMINI_MODEL, log = () => {}, pronounce = (t) => t } = {}) {
   const key = mode === "llm" ? readGeminiKey(authFile) : null;
   if (mode === "llm" && !key) log("   ! no Gemini key found (google.key in auth file or GEMINI_API_KEY); using simple shortening");
   for (const s of scenes) {

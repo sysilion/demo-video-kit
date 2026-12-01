@@ -10,7 +10,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { readGeminiKey } from "./shorten.mjs";
+import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
 import { slug } from "./storyboard.mjs";
 import { firstLine } from "./util.mjs";
 
@@ -410,19 +410,14 @@ export function llmPrompt(info, storyboard, { lang, duration }) {
     `Answer with only JSON: {"tagline": "one line, max 12 words", "scenes": {"<scene id>": {"narration": ["..."], "subtitle": "optional, cards only", "bullets": ["optional, same count"]}}}`;
 }
 
-export async function refineWithGemini(info, draft, { lang = "en", duration, authFile, model = "gemini-2.5-flash-lite", fetchImpl = fetch } = {}) {
+export async function refineWithGemini(info, draft, { lang = "en", duration, authFile, model = GEMINI_MODEL, fetchImpl = fetch } = {}) {
   const key = readGeminiKey(authFile);
   if (!key) return { ok: false, why: "no Gemini key (GEMINI_API_KEY or google.key in the auth file)" };
   let out;
   try {
-    const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: llmPrompt(info, draft.storyboard, { lang, duration }) }] }], generationConfig: { temperature: 0.5, responseMimeType: "application/json" } }),
-      signal: AbortSignal.timeout(45000),
-    });
+    const res = await geminiRequest(llmPrompt(info, draft.storyboard, { lang, duration }), { key, model, fetchImpl, temperature: 0.5, timeout: 45000 });
     if (!res.ok) return { ok: false, why: `gemini HTTP ${res.status}` };
-    const j = await res.json();
-    out = JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text ?? "null");
+    out = await geminiAnswer(res);
   } catch (e) { return { ok: false, why: `gemini: ${firstLine(e)}` }; }
   return applyLlm(draft, out);
 }

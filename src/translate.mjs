@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
-import { readGeminiKey } from "./shorten.mjs";
+import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
 import { expandEnv } from "./storyboard.mjs";
 import { cachePath, hash, mkdirp } from "./util.mjs";
 
@@ -152,24 +152,19 @@ export function translatePrompt(strings, { from, to }) {
 async function gemini(prompt, { key, model, fetchImpl, retryDelay = 1500 }) {
   let res;
   for (let attempt = 0; ; attempt++) {   // the free tier is sometimes briefly overloaded: 5xx is retried, twice
-    res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
-      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: "application/json" } }),
-      signal: AbortSignal.timeout(60000),
-    });
+    res = await geminiRequest(prompt, { key, model, fetchImpl, timeout: 60000 });
     if (res.status < 500 || attempt >= 2) break;
     await new Promise((r) => setTimeout(r, retryDelay * (attempt + 1)));
   }
   if (!res.ok) throw new TranslateError(`Gemini answered HTTP ${res.status}${res.status === 429 ? " (free-tier rate limit: wait a minute and run again; finished strings are cached)" : ""}`);
-  const j = await res.json();
-  return JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text ?? "null");
+  return geminiAnswer(res);
 }
 
 /**
  * Translate unique strings from → to. Cached per (model, languages, glossary, string).
  * @returns {Map<string,string>} plus .failed: strings left in the source language
  */
-export async function translateStrings(strings, { from, to, glossary = {}, cacheDir, authFile, key, model = "gemini-2.5-flash-lite", fetchImpl = fetch, batch = 40, log = () => {}, retryDelay }) {
+export async function translateStrings(strings, { from, to, glossary = {}, cacheDir, authFile, key, model = GEMINI_MODEL, fetchImpl = fetch, batch = 40, log = () => {}, retryDelay }) {
   const out = new Map(), todo = [];
   out.failed = []; out.cached = 0;
   const gkey = hash(glossary);
