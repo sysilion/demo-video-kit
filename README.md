@@ -12,6 +12,7 @@ dvk preview app            # fast half-resolution render of one scene
 dvk build --lang all       # English and Korean cuts
 dvk build --style promo --variants 15,30,60
 dvk check                  # re-run verification on the last build
+dvk pr --base main         # a 15–30s demo of the current pull request, with a GIF and a markdown snippet
 ```
 
 ## Install
@@ -260,6 +261,10 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 - setup and teardown with health checks and seeding, for identical screens on every build
 - motion rules (spring/expo easing, staggered entrances, layered backgrounds) and real terminals through vhs
 - styles, length fitting, multi-language builds, and a quick `preview`
+- word-highlighted captions from the voice's own word timings, and word-timed VTT
+- an incremental per-scene cache, so a rebuild only re-records what changed
+- an editable timeline (OpenTimelineIO and FCPXML) for finishing in Resolve or Final Cut
+- drafts from a repo or a URL (`init --from`), PR demos (`dvk pr`), macOS app windows (`desktop` scenes), and a GitHub Actions render
 
 ## Tests
 
