@@ -1,6 +1,6 @@
 {
   "name": "demo-video-kit",
-  "version": "0.3.0",
+  "version": "0.3.1",
   "description": "Scripted product demo videos from a YAML storyboard: browser and macOS app recording, free neural TTS narration, word-level captions, QA report, translation, a local studio and an MCP server.",
   "keywords": [
     "demo-video",
