@@ -133,6 +133,11 @@ export async function runActions(page, scene, ctx) {
     if (a.cue != null && a.verb !== "cue") await waitUntil(cues[a.cue]?.start ?? 0);
     if (a.at != null) await waitUntil(a.at);
     const ms = (v, d) => (v == null ? d : v >= 100 ? v : v * 1000); // seconds (< 100) or ms
+    // the recorder log: spans spent waiting (loads, selectors) and deliberate pauses, for idle compression
+    const tA = clock();
+    const kind = a.verb === "goto" || a.verb === "waitFor" || ((a.verb === "wait" || a.verb === "pause") && typeof a[a.verb] !== "number") ? "wait"
+      : a.verb === "wait" || a.verb === "pause" || ((a.verb === "highlight" || a.verb === "spotlight") && a.hold) ? "pause" : null;
+    try {
     switch (a.verb) {
       case "goto": {
         const r = await page.goto(ctx.url(a.goto), { waitUntil: a.waitUntil || "load" });
@@ -250,6 +255,7 @@ export async function runActions(page, scene, ctx) {
       case "clear": await page.evaluate(() => { window.__dvk.clearMarks(); window.__dvk.lowerThird(""); }); await sleep(300); break;
       case "eval": await page.evaluate(a.eval); break;
     }
+    } finally { if (kind && ctx.log) ctx.log({ kind, verb: a.verb, start: tA, end: clock() }); }
     if (ctx.snap) ctx.snap(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
   }
 }
@@ -313,7 +319,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   })() : Promise.resolve();
 
   // sample on-screen text boxes for the safe-zone check
-  const boxes = [];
+  const boxes = [], events = [];
   let sampling = true;
   const sampler = (async () => {
     while (sampling) {
@@ -325,7 +331,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   })();
   let action;
   if (scene.type === "browser") {
-    action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t) });
+    action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t), log: (e) => events.push(e) });
   } else {
     action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
   }
@@ -351,7 +357,8 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   await ctx.close();
   const concat = path.join(dir, "frames.ffconcat");
   fs.writeFileSync(concat, framesToConcat(cap.frames, t0, t1));
-  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes) };
+  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes),
+    capture: { frames: cap.frames.map((f) => ({ t: f.t - t0, f: f.f })), events } };
 }
 
 let hljsSrc;

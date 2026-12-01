@@ -232,7 +232,7 @@ export function resolveStyle(spec, custom = {}, seen = []) {
 export function styleDefaults(st) {
   const out = {};
   for (const k of ["theme", "transition", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion",
-    "look", "chrome", "sfx", "frame", "pops", "vhs"]) if (st[k]) out[k] = st[k];
+    "look", "chrome", "sfx", "frame", "pops", "vhs", "idle"]) if (st[k]) out[k] = st[k];
   if (st.voice) out.voice = st.voice;
   if (st.music) out.musicStyle = st.music;
   return out;

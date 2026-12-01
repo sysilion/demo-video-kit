@@ -18,10 +18,14 @@ export function frameFilter(width, height, frame) {
   return `scale=${w}:${h}:flags=lanczos,pad=${width}:${height}:(ow-iw)/2:(oh-ih)/2:color=${color}`;
 }
 
-export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0, frame }) {
+// badge: {png, spans: [{start, end}]} overlays a small image (the ⏩ fast-forward mark) top right during those spans
+export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0, frame, badge }) {
   const tp = pad > 0.01 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : "";
-  await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concat,
-    "-vf", `fps=${fps},${frameFilter(width, height, frame)},format=yuv420p${tp}`, "-t", (duration + pad).toFixed(3),
+  const chain = `fps=${fps},${frameFilter(width, height, frame)},format=yuv420p${tp}`;
+  const on = badge?.spans?.length ? badge.spans.map((s) => `between(t,${s.start.toFixed(3)},${s.end.toFixed(3)})`).join("+") : null;
+  const m = Math.round(height * 0.035);
+  await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concat, ...(on ? ["-i", badge.png, "-filter_complex",
+    `[0:v]${chain}[b];[b][1:v]overlay=x=W-w-${m}:y=${m}:enable='${on}',format=yuv420p[v]`, "-map", "[v]"] : ["-vf", chain]), "-t", (duration + pad).toFixed(3),
     ...X264(fast), "-r", String(fps), "-an", out]);
   return out;
 }

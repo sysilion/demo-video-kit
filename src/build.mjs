@@ -21,6 +21,7 @@ import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.m
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
 import { runQa } from "./qa.mjs";
+import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
   SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
@@ -250,6 +251,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
         const tRec = Date.now();
         if (hit) {
           recs[s.id] = { ...hit.meta, audio: n.audio, cachedSeg: hit.seg, key };
+          if (hit.meta.idle?.spans?.length) { const m = mapFrom(hit.meta.idle.spans); n.cues = remapCues(n.cues, m); n.audio = recs[s.id].audio = m(n.audio); }   // the cached segment is already compressed
         } else if (useVhs && hasVhs()) {
           const tp = s.theme?.preset ?? sb.theme.preset;
           const vs = { ...(sb.vhsStyle || {}), ...(typeof s.vhs === "object" ? s.vhs : {}) };
@@ -263,6 +265,18 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
           try {
             const r = await recordDesktop(s, { cues: n.cues, audio: n.audio, dir: path.join(work, `desktop-${s.id}`), hold: sb.timing.hold, fps: sb.video.fps, warn, deps: desktop.deps });
             recs[s.id] = { duration: r.duration, actionsEnd: r.actionsEnd, audio: n.audio, clip: r.file, clipStart: r.lead, text: "", recorder: r.recorder };
+            // low-motion stretches of the screen recording (nothing moved while an app loaded): fast-forward or cut
+            if (s.idle && typeof s.duration !== "number") {
+              const still = (desktop.deps?.stillSpans || stillSpans)(r.file, { offset: r.lead, min: s.idle.min, total: r.lead + r.duration });
+              const pl = planIdle({ still, cues: n.cues, audio: n.audio, duration: r.duration, actionsEnd: r.actionsEnd, min: s.min ?? 2, cfg: s.idle });
+              if (pl) {
+                const out = path.join(work, `desktop-${s.id}`, "desktop.idle.mp4");
+                await (desktop.deps?.compressClip || compressClip)(r.file, out, pl.spans, { offset: r.lead, duration: r.duration, fps: sb.video.fps });
+                Object.assign(recs[s.id], { clip: out, clipStart: 0, duration: pl.duration, actionsEnd: pl.actionsEnd, idle: { spans: pl.spans, saved: pl.saved } });
+                n.cues = pl.cues; n.audio = recs[s.id].audio = pl.audio;
+                log(`   ${s.id}: ${idleSummary(pl)}`);
+              }
+            }
           } catch (e) {
             warn(`${e.message.split("\n")[0]}; scene left out`);
             skipped.push(s.id);
@@ -276,6 +290,21 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
           const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
             scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id], offset: elapsed });
           recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat, boxes: rec.boxes };
+          // idle and loading compression: long gaps between change-only frames plus the recorder's wait log
+          if (s.idle && s.type === "browser" && typeof s.duration !== "number") {
+            const ev = rec.capture.events;
+            const pl = planIdle({ still: frameGaps(rec.capture.frames.map((f) => f.t), rec.duration, s.idle.min), waits: ev.filter((e) => e.kind === "wait"),
+              pauses: ev.filter((e) => e.kind === "pause"), cues: n.cues, audio: n.audio, duration: rec.duration, actionsEnd: rec.actionsEnd, min: s.min ?? 2, cfg: s.idle });
+            if (pl) {
+              fs.writeFileSync(rec.concat, remapConcat(rec.capture.frames, rec.duration, pl.map));
+              const fast_ = s.idle.badge !== false && s.idle.mode === "speed" ? pl.spans.map((x) => ({ start: x.to, end: x.toEnd })).filter((x) => x.end - x.start >= 0.12) : [];
+              const badge = fast_.length ? { png: await renderBadge(browser, path.join(work, `rec-${s.id}`, "ff.png"), { factor: pl.factor, height: base.height, text: typeof s.idle.badge === "string" ? s.idle.badge : undefined }), spans: fast_ } : null;
+              Object.assign(recs[s.id], { duration: pl.duration, actionsEnd: pl.actionsEnd, badge, idle: { spans: pl.spans, saved: pl.saved },
+                boxes: (rec.boxes || []).map((b) => ({ ...b, t: pl.map(b.t) })) });
+              n.cues = pl.cues; n.audio = recs[s.id].audio = pl.audio;
+              log(`   ${s.id}: ${idleSummary(pl)}`);
+            }
+          }
           if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
         }
         const r = recs[s.id];
@@ -364,9 +393,9 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       if (r.clip) await encodeClip({ ...s, src: r.clip, start: r.clipStart ?? 0 }, raw, { ...base, duration: r.duration, fast, pad: p });
       else if (s.type === "video") await encodeClip(s, raw, { ...base, duration: r.duration, fast, pad: p });
       else await encodeFrames(r.concat, raw, { ...base, duration: r.duration, fast, pad: p,
-        frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
+        badge: r.badge, frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
       if (r.key) {
-        scache.put(r.key, raw, { duration: r.duration, actionsEnd: r.actionsEnd, text: r.text, boxes: r.boxes,
+        scache.put(r.key, raw, { duration: r.duration, actionsEnd: r.actionsEnd, text: r.text, boxes: r.boxes, idle: r.idle,
           recCost: round(r.recSecs ?? 0), encCost: round((Date.now() - tEnc) / 1000), scene: s.id, stored: new Date().toISOString() });
         if (split) await padSegment(raw, seg, { pad, fps, fast, duration: r.duration });
         cstats.misses++; cstats.recorded.push(s.id);
@@ -507,7 +536,8 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       title: sb.title, lang: sb.lang, style: sb.style, voice: { backend: voice.backend, voice: voice.voice, rate: round(voice.rate ?? 1) }, total,
       built: new Date().toISOString(), seconds: round((Date.now() - t00) / 1000), preview: isPreview,
       scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
-        narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant })),
+        narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant,
+        ...(recs[s.id].idle ? { idle: { saved: recs[s.id].idle.saved, spans: recs[s.id].idle.spans.length } } : {}) })),
       chapters: chs, files: outputs.files, safeZones: safety,
     };
     if (target) {

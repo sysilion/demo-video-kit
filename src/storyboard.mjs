@@ -7,6 +7,7 @@ import { deepMerge, isObj, loadCustomStyles, resolveStyle, styleDefaults } from 
 import { parseLength, VARIANTS } from "./planner.mjs";
 import { normalizeSteps } from "./setup.mjs";
 import { normalizeDesktopAction } from "./desktop.mjs";
+import { normalizeIdle } from "./idle.mjs";
 
 export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code", "punchline", "diagram", "desktop"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
@@ -81,7 +82,7 @@ export function rateMul(r) {
   return n > 0 && n <= 3 ? n : 1;
 }
 
-const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion", "chrome", "sfx", "frame", "pops", "vhs"];
+const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion", "chrome", "sfx", "frame", "pops", "vhs", "idle"];
 
 export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length, words } = {}) {
   if (!raw || typeof raw !== "object") throw new StoryboardError("storyboard is empty");
@@ -173,7 +174,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
       chrome: pickLabel(deepMerge(deepMerge(sb.chrome || {}, sst.chrome || {}), isObj(s.chrome) ? s.chrome : {}), lang, s.chrome === false),
       frame: s.frame === false ? null : deepMerge(deepMerge(sb.frame || {}, sst.frame || {}), isObj(s.frame) ? s.frame : {}),
       popStyle: deepMerge(deepMerge(sb.pops || {}, sst.pops || {}), {}),
-      pops: normalizePops(s.pops, where) };
+      pops: normalizePops(s.pops, where),
+      idle: wrapSteps(() => normalizeIdle(s.idle ?? sst.idle ?? (sb0.idle === false ? null : sb.idle ?? sb0.idle))) };
     if (scene.frame && !Object.keys(scene.frame).length) scene.frame = null;
     if (type === "punchline") { if (s.hold === undefined) scene.hold = s.pause ?? 0.9; if (s.min === undefined) scene.min = 1.2; }
     if (s.zoom !== undefined && s.type !== "browser") scene.zoomStyle = deepMerge(scene.zoomStyle, s.zoom);
