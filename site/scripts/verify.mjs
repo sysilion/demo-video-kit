@@ -7,7 +7,11 @@ import { chromium, devices } from 'playwright';
 import { mkdirSync } from 'node:fs';
 import { join } from 'node:path';
 
-const base = (process.argv[2] || 'https://sysilion.github.io/demo-video-kit/').replace(/\/?$/, '/');
+const asked = (process.argv[2] || 'https://sysilion.github.io/demo-video-kit/').replace(/\/?$/, '/');
+// Follow redirects first (the github.io address may forward to a custom domain), then crawl from where it lands.
+const landed = await fetch(asked);
+const base = landed.url.replace(/\/?$/, '/');
+console.log(`${asked} → ${landed.status} ${base}`);
 const shots = process.argv[3] || 'site-screenshots';
 mkdirSync(shots, { recursive: true });
 const origin = new URL(base).origin;
