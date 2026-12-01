@@ -25,6 +25,7 @@ import { clean } from "../src/clean.mjs";
 import { learnStyle } from "../src/stylelearn.mjs";
 import { serve as serveMcp } from "../src/mcp.mjs";
 import { studio } from "../src/studio.mjs";
+import { publish, PublishError } from "../src/publish.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -73,6 +74,11 @@ usage:
   dvk check --dry-run [storyboard]    pre-flight: run browser actions fast, report missing selectors,
                                       failed navigations and console errors (build runs this first)
   dvk validate [storyboard]           parse + print scene summary, no rendering
+  dvk publish [storyboard] --youtube | --x [--privacy private|unlisted|public] [--dry-run] [--yes] [--lang ko]
+                                      title, description, tags and chapters from the storyboard and the last build, then
+                                      upload: YouTube Data API (OAuth device flow, token in ~/.config/dvk, privacy defaults
+                                      to private), X only when its API credentials are configured. Always shows a summary
+                                      and asks before uploading (--yes to confirm up front); --dry-run uploads nothing
   dvk studio [storyboard] [--port 4173] [--lang ko] [--open]
                                       local web app: scene timeline with thumbnails, player for the last build and per-scene
                                       clips, inline editing of narration/style/duration with a live plan preview, re-render
@@ -242,6 +248,13 @@ async function main() {
       if (r.problems.length) process.exit(1);
       return;
     }
+    case "publish": {
+      const sb = await load(pos[0], flags.lang);
+      const r = await publish(sb, { dir: outDir(sb, { target: sb.length }), youtube: !!flags.youtube, x: !!flags.x, yes: !!flags.yes, dryRun: !!flags["dry-run"],
+        privacy: flags.privacy === true ? undefined : flags.privacy });
+      if (r.cancelled) process.exit(1);
+      return;
+    }
     case "studio": {
       const st = await studio(sbFile(pos[0]), { port: flags.port ? Number(flags.port) : 4173, lang: flags.lang });
       if (flags.open && has("open")) (await import("node:child_process")).spawn("open", [st.url], { stdio: "ignore", detached: true }).unref();
@@ -360,6 +373,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e instanceof StoryboardError ? `storyboard error: ${e.message}` : e instanceof TranslateError ? `translate: ${e.message}` : e.stack || e.message);
+  console.error(e instanceof StoryboardError ? `storyboard error: ${e.message}` : e instanceof TranslateError ? `translate: ${e.message}` : e instanceof PublishError ? `publish: ${e.message}` : e.stack || e.message);
   process.exit(1);
 });

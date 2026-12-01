@@ -254,6 +254,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     terminal: sb.terminal || {},
     cookies: sb.cookies || [],
     cache: sb.cache ?? true,
+    publish: isObj(sb.publish) ? sb.publish : {},
     qa: sb.qa === false ? false : isObj(sb.qa) ? sb.qa : {},
     loudness: { target: sb.qa?.loudness?.target ?? -14, truePeak: sb.qa?.loudness?.truePeak ?? -1 },
     scenes,
