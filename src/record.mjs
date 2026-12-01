@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirp, sleep } from "./util.mjs";
+import { mkdirp, round3, sleep } from "./util.mjs";
 import { motionVars } from "./motion.mjs";
 const realSleep = sleep;
 
@@ -325,7 +325,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
     while (sampling) {
       const t = clock();
       const bs = await page.evaluate(() => window.__dvk.boxes()).catch(() => []);
-      for (const b of bs) boxes.push({ ...b, t: round(t), scene: scene.id });
+      for (const b of bs) boxes.push({ ...b, t: round3(t), scene: scene.id });
       await sleep(400);
     }
   })();
@@ -357,7 +357,7 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   await ctx.close();
   const concat = path.join(dir, "frames.ffconcat");
   fs.writeFileSync(concat, framesToConcat(cap.frames, t0, t1));
-  return { concat, actionsEnd: round(actionsEnd), duration: round(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes),
+  return { concat, actionsEnd: round3(actionsEnd), duration: round3(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes),
     capture: { frames: cap.frames.map((f) => ({ t: f.t - t0, f: f.f })), events } };
 }
 
@@ -379,7 +379,6 @@ var C={};function require(p){p=p.replace(/\\.js$/,"");if(!(p in C))C[p]=R[p]();r
 ${common}`;
   return hljsSrc;
 }
-const round = (x) => Math.round(x * 1000) / 1000;
 // keep one sample per (kind, text, ~position)
 function dedupeBoxes(boxes) {
   const m = new Map();

@@ -7,9 +7,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { has, hash, mkdirp } from "./util.mjs";
+import { has, hash, mkdirp, round3 } from "./util.mjs";
 
-const r3 = (x) => Math.round(x * 1000) / 1000;
 
 // music.beatSync: true | {window, pops, meter}  →  config or null
 export function normalizeBeatSync(v) {
@@ -61,7 +60,7 @@ export function detectTempo(env, hopRate, { min = 60, max = 200 } = {}) {
   const a = vals[best.lag - 1] ?? best.v, b = best.v, c = vals[best.lag + 1] ?? best.v;
   const off = a - 2 * b + c !== 0 ? 0.5 * (a - c) / (a - 2 * b + c) : 0;
   const period = (best.lag + Math.max(-0.5, Math.min(0.5, off))) / hopRate;
-  return { bpm: r3(60 / period), period };
+  return { bpm: round3(60 / period), period };
 }
 
 // Beat times: best phase of a regular grid, each beat pulled to the local onset peak so slow drift is followed.
@@ -93,7 +92,7 @@ export function trackBeats(env, hopRate, period, { meter = 4, energy, lead = 0 }
     if (c && s / c > downScore) { downScore = s / c; down = j; }
   }
   // the envelope rises in the first analysis frame that reaches the onset: add the frame's reach (`lead` seconds)
-  const sec = (i) => r3(i / hopRate + lead);
+  const sec = (i) => round3(i / hopRate + lead);
   return { beats: beats.map(sec), downbeats: beats.filter((_, k) => k % meter === down).map(sec) };
 }
 
@@ -109,14 +108,14 @@ export function analyzeBeats(file, { cacheDir, meter = 4, engine, aubio = has("a
   if (cache && fs.existsSync(cache)) { try { return JSON.parse(fs.readFileSync(cache, "utf8")); } catch {} }
   const rate = 11025, hop = 128, hopRate = rate / hop;
   const pcm = decodePcm(file, rate);
-  const duration = r3(pcm.length / rate);
+  const duration = round3(pcm.length / rate);
   let out = null;
   if (aubio && engine !== "js") {
     const r = spawnSync(aubio[0], [...aubio.slice(1), file], { encoding: "utf8" });
     const beats = r.status === 0 ? parseAubio(r.stdout) : [];
     if (beats.length >= 4) {
       const gaps = beats.slice(1).map((b, i) => b - beats[i]).sort((a, b) => a - b);
-      out = { engine: "aubio", bpm: r3(60 / gaps[gaps.length >> 1]), beats: beats.map(r3), downbeats: beats.filter((_, k) => k % meter === 0).map(r3), duration };
+      out = { engine: "aubio", bpm: round3(60 / gaps[gaps.length >> 1]), beats: beats.map(round3), downbeats: beats.filter((_, k) => k % meter === 0).map(round3), duration };
     }
   }
   if (!out) {
@@ -133,7 +132,7 @@ export function analyzeBeats(file, { cacheDir, meter = 4, engine, aubio = has("a
 export function beatGrid(a, total) {
   const out = { beats: [], downbeats: [] };
   if (!a?.beats?.length || !(a.duration > 0)) return out;
-  for (const k of ["beats", "downbeats"]) for (let off = 0; off < total + 1; off += a.duration) for (const b of a[k]) if (b + off <= total + 1) out[k].push(r3(b + off));
+  for (const k of ["beats", "downbeats"]) for (let off = 0; off < total + 1; off += a.duration) for (const b of a[k]) if (b + off <= total + 1) out[k].push(round3(b + off));
   return out;
 }
 
@@ -163,10 +162,10 @@ export function alignCuts(scenes, beats, { window = 0.25 } = {}) {
     for (const b of cands) {
       const delta = b - cut - D;                           // what this scene must grow (or shrink) by
       if (delta < -Math.max(0, s.slack ?? 0) - 1e-9) continue;
-      deltas[k] = r3(delta); D += delta; aligned++; done = true;
+      deltas[k] = round3(delta); D += delta; aligned++; done = true;
       break;
     }
-    shifts.push(done ? r3(D) : null);
+    shifts.push(done ? round3(D) : null);
   }
   return { deltas, aligned, cuts: Math.max(0, scenes.length - 1), shifts };
 }

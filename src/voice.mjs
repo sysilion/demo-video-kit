@@ -6,9 +6,8 @@
 import fs from "node:fs";
 import path from "node:path";
 import { transcribe, ASR_HINT } from "./asr.mjs";
-import { hash, mkdirp, probeDuration, run } from "./util.mjs";
+import { hash, mkdirp, probeDuration, round3, run } from "./util.mjs";
 
-const r3 = (x) => Math.round(x * 1000) / 1000;
 export const letters = (s) => [...String(s).toLowerCase().normalize("NFKC")].filter((ch) => /[\p{L}\p{N}]/u.test(ch));
 
 /**
@@ -47,7 +46,7 @@ export function alignLines(lines, words, { minCoverage = 0.6 } = {}) {
   return hit.map((h, i) => {
     const coverage = total[i] ? h.n / total[i] : 0;
     if (h.last < 0 || coverage < minCoverage) return null;
-    return { start: words[h.first].start, end: words[h.last].end, coverage: r3(coverage), first: h.first, last: h.last };
+    return { start: words[h.first].start, end: words[h.last].end, coverage: round3(coverage), first: h.first, last: h.last };
   });
 }
 
@@ -59,7 +58,7 @@ export function lineSpans(aligned, total, { pre = 0.08, post = 0.14 } = {}) {
     const prev = got[k - 1], next = got[k + 1];
     const start = Math.max(0, a.start - pre, prev ? (prev.end + a.start) / 2 : 0);
     const end = Math.min(total, a.end + post, next ? (a.end + next.start) / 2 : total);
-    out[a.i] = { ...a, cutStart: r3(start), cutEnd: r3(Math.max(end, start + 0.05)) };
+    out[a.i] = { ...a, cutStart: round3(start), cutEnd: round3(Math.max(end, start + 0.05)) };
   });
   return out;
 }
@@ -84,7 +83,7 @@ export async function cutLine(src, { start = null, end = null, cacheDir, denoise
   // same chain without the tail trim: the difference in length is what the front trim removed
   await run("ffmpeg", ["-y", "-v", "error", ...seek, "-i", src, "-af", f.split(",areverse")[0], "-ar", "48000", "-ac", "1", head]);
   const rawLen = start != null ? end - start : probeDuration(src);
-  const out = { wav, duration: probeDuration(wav), lead: r3(Math.max(0, rawLen - probeDuration(head))) };
+  const out = { wav, duration: probeDuration(wav), lead: round3(Math.max(0, rawLen - probeDuration(head))) };
   fs.rmSync(head, { force: true });
   fs.writeFileSync(meta, JSON.stringify(out));
   return out;
@@ -92,7 +91,7 @@ export async function cutLine(src, { start = null, end = null, cacheDir, denoise
 
 // Word boundaries of one line, relative to its cleaned wav.
 export const lineWords = (words, a, cut) => words.slice(a.first, a.last + 1).map((w) => ({ text: w.text,
-  start: r3(Math.min(cut.duration, Math.max(0, w.start - a.cutStart - cut.lead))), end: r3(Math.min(cut.duration, Math.max(0, w.end - a.cutStart - cut.lead))) }));
+  start: round3(Math.min(cut.duration, Math.max(0, w.start - a.cutStart - cut.lead))), end: round3(Math.min(cut.duration, Math.max(0, w.end - a.cutStart - cut.lead))) }));
 
 // The planner may ask for a slightly faster or slower read: time-stretch without changing the pitch.
 export async function atRate(line, rate, cacheDir) {
@@ -101,7 +100,7 @@ export async function atRate(line, rate, cacheDir) {
   const wav = line.wav.replace(/\.wav$/, `.x${r.toFixed(3)}.wav`);
   if (!fs.existsSync(wav)) await run("ffmpeg", ["-y", "-v", "error", "-i", line.wav, "-af", `atempo=${r.toFixed(4)}`, "-ar", "48000", "-ac", "1", wav]);
   void cacheDir;
-  return { wav, duration: probeDuration(wav), words: line.words?.map((w) => ({ text: w.text, start: r3(w.start / r), end: r3(w.end / r) })) ?? null, recorded: true };
+  return { wav, duration: probeDuration(wav), words: line.words?.map((w) => ({ text: w.text, start: round3(w.start / r), end: round3(w.end / r) })) ?? null, recorded: true };
 }
 
 export const lineKey = (sceneId, text) => `${sceneId}\u0000${String(text).replace(/\s+/g, " ").trim()}`;
@@ -140,7 +139,7 @@ export async function prepareRecorded(sb, scenes, { cacheDir = path.join(sb.base
       if (!f || !fs.existsSync(f)) { missing++; if (f) log(`   ! recorded voice: ${f} not found; using TTS for line ${i + 1} of ${s.id}`); continue; }
       const cut = await cutLine(f, { cacheDir, ...opts });
       let words = null;
-      try { const t = await tr(f, { lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "asr"), prompt: s.lines[i].text }); if (t?.words?.length) words = t.words.map((w) => ({ text: w.text, start: r3(Math.max(0, w.start - cut.lead)), end: r3(Math.min(cut.duration, Math.max(0, w.end - cut.lead))) })); } catch {}
+      try { const t = await tr(f, { lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "asr"), prompt: s.lines[i].text }); if (t?.words?.length) words = t.words.map((w) => ({ text: w.text, start: round3(Math.max(0, w.start - cut.lead)), end: round3(Math.min(cut.duration, Math.max(0, w.end - cut.lead))) })); } catch {}
       out.set(lineKey(s.id, s.lines[i].text), { wav: cut.wav, duration: cut.duration, words, recorded: true });
       found++;
     }

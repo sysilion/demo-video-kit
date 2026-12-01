@@ -1,4 +1,5 @@
 // Caption text helpers: CJK-aware wrapping and SRT/VTT writers.
+import { round3 } from "./util.mjs";
 
 // Display width: CJK, Hangul and full-width forms count as 2 columns.
 export function charWidth(ch) {
@@ -130,16 +131,15 @@ export function timeWords(pieces, dur, tts) {
   let acc = 0;
   const out = pieces.map((text, i) => {
     const f0 = acc / total; acc += w[i];
-    return { text, start: r3(at(f0, false)), end: r3(at(acc / total, true)) };
+    return { text, start: round3(at(f0, false)), end: round3(at(acc / total, true)) };
   });
   // monotonic, no zero-length words
   out.forEach((o, i) => {
     if (i && o.start < out[i - 1].start) o.start = out[i - 1].start;
-    if (o.end < o.start + 0.04) o.end = r3(Math.min(dur, o.start + 0.04));
+    if (o.end < o.start + 0.04) o.end = round3(Math.min(dur, o.start + 0.04));
   });
   return out;
 }
-const r3 = (x) => Math.round(x * 1000) / 1000;
 
 // A narration cue {text, start, end, words?: tts boundaries relative to the line} ->
 // caption chunks of at most maxLines lines, each with timed words:
@@ -150,7 +150,7 @@ export function wordCues(cue, maxCols = 42, maxLines = 2, { lang = "en" } = {}) 
   const toks = lines.flatMap((l, li) => tokenize(l, lang).map((t, k, a) => ({ ...t, line: li, glue: k === a.length - 1 ? "" : t.glue })));
   if (!toks.length) return [];
   const timed = timeWords(toks.map((t) => t.text), Math.max(0.05, cue.end - cue.start), cue.words);
-  const words = toks.map((t, i) => ({ ...t, start: r3(cue.start + timed[i].start), end: r3(cue.start + timed[i].end) }));
+  const words = toks.map((t, i) => ({ ...t, start: round3(cue.start + timed[i].start), end: round3(cue.start + timed[i].end) }));
   const out = [];
   for (let i = 0; i < lines.length; i += maxLines) {
     const ws = words.filter((w) => w.line >= i && w.line < i + maxLines).map((w) => ({ ...w, line: w.line - i }));

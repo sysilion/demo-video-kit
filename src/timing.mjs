@@ -1,5 +1,6 @@
 // Pure timing math: narration cues, scene lengths, transition-aware timeline, chapters.
 // Everything is in seconds. No I/O here so it is unit-testable.
+import { round3 } from "./util.mjs";
 
 export const DEFAULTS = { lead: 0.4, gap: 0.35, hold: 0.6, minScene: 2.0 };
 
@@ -102,4 +103,4 @@ export function chapters(scenes, starts, total, { minLength = 10 } = {}) {
   return merged;
 }
 
-export const round = (x) => Math.round(x * 1000) / 1000;
+export const round = round3;

@@ -45,7 +45,8 @@ export const fmtClock = (s) => {
   return h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
 
-export const log = (...a) => console.log(...a);
+/** Round to milliseconds (three decimals): every time on a timeline goes through this. */
+export const round3 = (x) => Math.round(x * 1000) / 1000;
 
 // ffmpeg >= 7 reads option values from files with "-/opt"; older builds use -filter_complex_script.
 let ffMajor;

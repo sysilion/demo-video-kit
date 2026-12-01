@@ -3,6 +3,7 @@
 // pauses / transitions, a faster TTS rate (natural bounds), dropping low-priority scenes.
 // Leftover time is filled with extra hold on the most important scenes so the cut lands on target.
 // Pure functions: durations come in, a plan comes out (unit-tested).
+import { round3 } from "./util.mjs";
 
 export const LENGTH_PRESETS = { teaser: 15, short: 30, standard: 60, long: 90 };
 export const VARIANTS = ["short", "medium", "long"];
@@ -195,21 +196,20 @@ export function plan(scenes, target, opts = {}) {
     } else notes.push(`cannot lengthen to ${target}s: scenes hit their max; raise max or add long variants.`);
   }
   return {
-    target, total: round(t), within, tolerance: B.tolerance,
-    rate: round(st.rate), holdScale: round(st.holdScale), pauseScale: round(st.pauseScale), transScale: round(st.transScale),
+    target, total: round3(t), within, tolerance: B.tolerance,
+    rate: round3(st.rate), holdScale: round3(st.holdScale), pauseScale: round3(st.pauseScale), transScale: round3(st.transScale),
     scenes: scenes.map((s) => ({
       id: s.id, included: st.included[s.id], variant: st.variant[s.id], priority: prio(s), required: !!s.required,
-      duration: st.included[s.id] ? round(sceneLength(s, st)) : 0,
-      narration: round((s.audio[st.variant[s.id]] ?? 0) / st.rate),
-      actions: round(typeof s.actionsFor === "function" ? s.actionsFor(st.variant[s.id], st.rate, st.pauseScale) : (s.actions ?? 0) + (s.pauses ?? 0) * st.pauseScale),
-      hold: round((s.hold ?? 0.6) * st.holdScale + (st.extra[s.id] || 0)), extra: round(st.extra[s.id] || 0),
+      duration: st.included[s.id] ? round3(sceneLength(s, st)) : 0,
+      narration: round3((s.audio[st.variant[s.id]] ?? 0) / st.rate),
+      actions: round3(typeof s.actionsFor === "function" ? s.actionsFor(st.variant[s.id], st.rate, st.pauseScale) : (s.actions ?? 0) + (s.pauses ?? 0) * st.pauseScale),
+      hold: round3((s.hold ?? 0.6) * st.holdScale + (st.extra[s.id] || 0)), extra: round3(st.extra[s.id] || 0),
     })),
     dropped: scenes.filter((s) => !st.included[s.id]).map((s) => s.id),
     notes,
   };
 }
 
-const round = (x) => Math.round(x * 1000) / 1000;
 
 // --- action time estimates (seconds), used before anything is recorded ----------------------
 // Returns {fixed, pauses} given cue start times; cues make actions wait for narration.

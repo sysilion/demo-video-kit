@@ -8,10 +8,9 @@
 // Desktop recordings are a video file: there the low-motion spans come from ffmpeg's freezedetect.
 import fs from "node:fs";
 import { spawn } from "node:child_process";
-import { run } from "./util.mjs";
+import { round3, run } from "./util.mjs";
 
 export const IDLE_DEFAULTS = { mode: "speed", speed: 6, min: 1.2, edge: 0.2, badge: true };
-const r3 = (x) => Math.round(x * 1000) / 1000;
 
 // idle: true | "speed" | "cut" | "off" | {mode, speed, min, badge}  →  config or null (off)
 export function normalizeIdle(v) {
@@ -62,7 +61,7 @@ export function frameGaps(times, duration, min) {
 export function idleSpans({ still = [], waits = [], protect = [], duration, tail = duration, cfg = IDLE_DEFAULTS }) {
   const cand = union([...still, ...waits.filter((w) => w.end - w.start >= cfg.min)]).map((s) => ({ start: s.start + cfg.edge, end: s.end - cfg.edge }));
   const keep = [...protect, { start: -1, end: 0.3 }, { start: Math.min(tail, duration), end: duration + 1 }];
-  return subtract(cand, keep).filter((s) => s.end - s.start >= cfg.min).map((s) => ({ start: r3(s.start), end: r3(s.end) }));
+  return subtract(cand, keep).filter((s) => s.end - s.start >= cfg.min).map((s) => ({ start: round3(s.start), end: round3(s.end) }));
 }
 
 // Spans + mode → a piecewise-linear clock: map(t) is where scene time t lands after compression.
@@ -74,9 +73,9 @@ export function timeMap(spans, cfg = IDLE_DEFAULTS, { maxSaved = Infinity } = {}
   if (saved > maxSaved) { factor = maxSaved <= 0 ? 1 : 1 / (1 - maxSaved / len); saved = Math.max(0, maxSaved); }
   let shift = 0;
   const out = spans.map((s) => {
-    const o = { start: s.start, end: s.end, to: r3(s.start - shift), factor: Number.isFinite(factor) ? r3(factor) : null };
+    const o = { start: s.start, end: s.end, to: round3(s.start - shift), factor: Number.isFinite(factor) ? round3(factor) : null };
     shift += (s.end - s.start) * (1 - 1 / factor);
-    o.toEnd = r3(s.end - shift);
+    o.toEnd = round3(s.end - shift);
     return o;
   });
   const map = (t) => {
@@ -85,9 +84,9 @@ export function timeMap(spans, cfg = IDLE_DEFAULTS, { maxSaved = Infinity } = {}
       if (t <= s.start) break;
       d += (Math.min(t, s.end) - s.start) * (1 - 1 / factor);
     }
-    return r3(t - d);
+    return round3(t - d);
   };
-  return { spans: factor > 1.001 ? out : [], map, saved: r3(factor > 1.001 ? saved : 0), factor };
+  return { spans: factor > 1.001 ? out : [], map, saved: round3(factor > 1.001 ? saved : 0), factor };
 }
 
 // map() rebuilt from stored spans (cache hits)
@@ -99,12 +98,12 @@ export function mapFrom(spans) {
       const len = s.end - s.start, f = (Math.min(t, s.end) - s.start) / len;
       d += f * (len - (s.toEnd - s.to));
     }
-    return r3(t - d);
+    return round3(t - d);
   };
 }
 
 // Narration is never inside a compressed span, so a cue keeps its length and only moves.
-export const remapCues = (cues, map) => cues.map((c) => { const start = map(c.start); return { ...c, start, end: r3(start + (c.end - c.start)) }; });
+export const remapCues = (cues, map) => cues.map((c) => { const start = map(c.start); return { ...c, start, end: round3(start + (c.end - c.start)) }; });
 
 // ffconcat for change-only frames ([{t, f}], t relative to the scene start) through the new clock.
 export function remapConcat(frames, duration, map) {
@@ -137,7 +136,7 @@ export function planIdle({ still = [], waits = [], pauses = [], cues = [], audio
   const tm = timeMap(spans, cfg, { maxSaved: duration - Math.max(min, 0.5) });
   if (tm.saved < 0.3) return null;
   void hold;
-  return { spans: tm.spans, saved: tm.saved, factor: tm.factor, map: tm.map, duration: r3(duration - tm.saved), actionsEnd: tm.map(actionsEnd),
+  return { spans: tm.spans, saved: tm.saved, factor: tm.factor, map: tm.map, duration: round3(duration - tm.saved), actionsEnd: tm.map(actionsEnd),
     audio: tm.map(audio), cues: remapCues(cues, tm.map) };
 }
 

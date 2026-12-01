@@ -10,9 +10,8 @@ import { pathToFileURL } from "node:url";
 import { ASR_HINT, normalizeWords, transcribe } from "./asr.mjs";
 import { stillSpans, subtract, union } from "./idle.mjs";
 import { chunkCue, toSRT, wrap } from "./captions.mjs";
-import { filterScriptArgs, fmtClock, mkdirp, run, sh } from "./util.mjs";
+import { filterScriptArgs, fmtClock, mkdirp, round3, run, sh } from "./util.mjs";
 
-const r3 = (x) => Math.round(x * 1000) / 1000;
 export const CLEAN_DEFAULTS = { maxPause: 1.2, keepPause: 0.4, utterancePause: 0.7, idleMin: 2, activeMin: 4, activeSpeed: 4, edge: 0.3, fillers: true, retakes: true, pauses: true };
 
 export const FILLERS = {
@@ -91,7 +90,7 @@ export function proposeCuts({ words = [], duration, frozen = [], lang = "en", op
   const gone = new Set();
   const span = (first, last) => {   // remove words first..last, and the short breath that ties them to a neighbour (long silences are the pause rule's job)
     const prev = words[first - 1], next = words[last + 1], a = words[first].start, b = words[last].end;
-    return { start: r3(prev && a - prev.end < 0.5 ? Math.min(a, prev.end + 0.06) : Math.max(0, a - 0.1)), end: r3(next && next.start - b < 0.5 ? Math.max(b, next.start - 0.06) : Math.min(duration, b + 0.1)) };
+    return { start: round3(prev && a - prev.end < 0.5 ? Math.min(a, prev.end + 0.06) : Math.max(0, a - 0.1)), end: round3(next && next.start - b < 0.5 ? Math.max(b, next.start - 0.06) : Math.min(duration, b + 0.1)) };
   };
   if (o.fillers) for (const f of findFillers(words, lang, o.fillerWords || [])) { cuts.push({ ...span(f.first, f.last), action: "cut", reason: "filler", text: f.text }); for (let i = f.first; i <= f.last; i++) gone.add(i); }
   if (o.retakes) for (const u of findRetakes(utterances(words, { pause: o.utterancePause, skip: gone }))) {
@@ -111,15 +110,15 @@ export function proposeCuts({ words = [], duration, frozen = [], lang = "en", op
       // while the picture is frozen nothing is lost by cutting; a silent stretch with motion is played fast
       const still = union(frozen.map((f) => ({ start: Math.max(f.start, inner.start), end: Math.min(f.end, inner.end) })).filter((f) => f.end - f.start >= 0.3));
       const prior = cuts.filter((c) => c.action === "cut");
-      for (const s of subtract(still, prior)) if (s.end - s.start >= 0.3) cuts.push({ start: r3(s.start), end: r3(s.end), action: "cut", reason: words.length ? "pause" : "idle" });
-      if (words.length) for (const s of subtract([inner], [...still, ...prior])) if (s.end - s.start >= o.activeMin) cuts.push({ start: r3(s.start + 0.2), end: r3(s.end - 0.2), action: "speed", speed: o.activeSpeed, reason: "silent activity" });
+      for (const s of subtract(still, prior)) if (s.end - s.start >= 0.3) cuts.push({ start: round3(s.start), end: round3(s.end), action: "cut", reason: words.length ? "pause" : "idle" });
+      if (words.length) for (const s of subtract([inner], [...still, ...prior])) if (s.end - s.start >= o.activeMin) cuts.push({ start: round3(s.start + 0.2), end: round3(s.end - 0.2), action: "speed", speed: o.activeSpeed, reason: "silent activity" });
     }
   }
   // cuts win over speed-ups; merge what touches
   const hard = union(cuts.filter((c) => c.action === "cut"));
   const out = hard.map((h) => { const src = cuts.filter((c) => c.action === "cut" && c.start < h.end && c.end > h.start);
-    return { start: r3(h.start), end: r3(h.end), action: "cut", reason: [...new Set(src.map((c) => c.reason))].join(" + "), ...(src.some((c) => c.text) ? { text: src.map((c) => c.text).filter(Boolean).join(" … ") } : {}) }; });
-  for (const c of cuts.filter((c) => c.action === "speed")) for (const s of subtract([c], hard)) if (s.end - s.start >= 1) out.push({ ...c, start: r3(s.start), end: r3(s.end) });
+    return { start: round3(h.start), end: round3(h.end), action: "cut", reason: [...new Set(src.map((c) => c.reason))].join(" + "), ...(src.some((c) => c.text) ? { text: src.map((c) => c.text).filter(Boolean).join(" … ") } : {}) }; });
+  for (const c of cuts.filter((c) => c.action === "speed")) for (const s of subtract([c], hard)) if (s.end - s.start >= 1) out.push({ ...c, start: round3(s.start), end: round3(s.end) });
   return out.sort((a, b) => a.start - b.start);
 }
 
@@ -129,15 +128,15 @@ export function segmentsOf(cuts, duration) {
   const segs = [];
   let t = 0;
   for (const c of [...on].sort((a, b) => a.start - b.start)) {
-    if (c.start > t + 1e-6) segs.push({ start: r3(t), end: r3(c.start), speed: 1 });
-    if (c.action === "speed") segs.push({ start: r3(Math.max(t, c.start)), end: r3(c.end), speed: c.speed || 4 });
+    if (c.start > t + 1e-6) segs.push({ start: round3(t), end: round3(c.start), speed: 1 });
+    if (c.action === "speed") segs.push({ start: round3(Math.max(t, c.start)), end: round3(c.end), speed: c.speed || 4 });
     t = Math.max(t, c.end);
   }
-  if (duration > t + 1e-6) segs.push({ start: r3(t), end: r3(duration), speed: 1 });
+  if (duration > t + 1e-6) segs.push({ start: round3(t), end: round3(duration), speed: 1 });
   let out = 0;
-  for (const s of segs) { s.at = r3(out); out += (s.end - s.start) / s.speed; }
-  const map = (x) => { let last = 0; for (const s of segs) { if (x < s.start) return s.at; if (x <= s.end) return r3(s.at + (x - s.start) / s.speed); last = s.at + (s.end - s.start) / s.speed; } return r3(last); };
-  return { segments: segs.filter((s) => s.end - s.start > 0.02), duration: r3(out), map };
+  for (const s of segs) { s.at = round3(out); out += (s.end - s.start) / s.speed; }
+  const map = (x) => { let last = 0; for (const s of segs) { if (x < s.start) return s.at; if (x <= s.end) return round3(s.at + (x - s.start) / s.speed); last = s.at + (s.end - s.start) / s.speed; } return round3(last); };
+  return { segments: segs.filter((s) => s.end - s.start > 0.02), duration: round3(out), map };
 }
 
 // Captions from the words that survive the cuts, on the new clock.
@@ -152,7 +151,7 @@ export function cleanCaptions(words, cuts, map, { maxChars = 42, gap = 0.7 } = {
     if (!cur) cur = { start, end, text: w.text }; else { cur.text += ` ${w.text}`; cur.end = end; }
   }
   if (cur) cues.push(cur);
-  return cues.flatMap((c) => chunkCue({ ...c, end: r3(Math.max(c.end + 0.15, c.start + 0.6)) }, maxChars, 2)).map((c, i, all) => ({ ...c, start: r3(c.start), end: r3(Math.min(c.end, all[i + 1]?.start ?? Infinity)) }));
+  return cues.flatMap((c) => chunkCue({ ...c, end: round3(Math.max(c.end + 0.15, c.start + 0.6)) }, maxChars, 2)).map((c, i, all) => ({ ...c, start: round3(c.start), end: round3(Math.min(c.end, all[i + 1]?.start ?? Infinity)) }));
 }
 
 // --- auto-zoom on activity ------------------------------------------------------------------
@@ -161,7 +160,7 @@ export function cleanCaptions(words, cuts, map, { maxChars = 42, gap = 0.7 } = {
 export function zoomWindows(samples, { minLength = 1.5, radius = 0.16, maxGap = 1.2, scale = 1.6, total = Infinity } = {}) {
   const out = [];
   let g = null;
-  const close_ = () => { if (g && g.end - g.start >= minLength) out.push({ start: r3(Math.max(0, g.start - 0.3)), end: r3(Math.min(total, g.end + 0.7)), cx: r3(g.sx / g.n), cy: r3(g.sy / g.n), scale }); g = null; };
+  const close_ = () => { if (g && g.end - g.start >= minLength) out.push({ start: round3(Math.max(0, g.start - 0.3)), end: round3(Math.min(total, g.end + 0.7)), cx: round3(g.sx / g.n), cy: round3(g.sy / g.n), scale }); g = null; };
   for (const s of samples) {
     if (!s) continue;
     if (g && (s.t - g.end > maxGap || Math.abs(s.x - g.sx / g.n) > radius || Math.abs(s.y - g.sy / g.n) > radius)) close_();
@@ -173,7 +172,7 @@ export function zoomWindows(samples, { minLength = 1.5, radius = 0.16, maxGap = 
   const merged = [];
   for (const z of out) {
     const p = merged[merged.length - 1];
-    if (p && z.start - p.end < 0.9) { if (Math.abs(z.cx - p.cx) < radius && Math.abs(z.cy - p.cy) < radius) { p.end = z.end; continue; } z.start = r3(p.end + 0.9); if (z.end - z.start < minLength) continue; }
+    if (p && z.start - p.end < 0.9) { if (Math.abs(z.cx - p.cx) < radius && Math.abs(z.cy - p.cy) < radius) { p.end = z.end; continue; } z.start = round3(p.end + 0.9); if (z.end - z.start < minLength) continue; }
     merged.push({ ...z });
   }
   return merged;
@@ -188,7 +187,7 @@ export function activitySamples(video, { fps = 5, w = 96, h = 54 } = {}) {
     const a = (f - 1) * w * h, b = f * w * h;
     for (let i = 0; i < w * h; i++) if (Math.abs(r.stdout[b + i] - r.stdout[a + i]) > 22) { cnt++; sx += i % w; sy += Math.floor(i / w); }
     // a handful of pixels: a cursor, a caret, typed text. Half the screen: a page change, not a place to zoom.
-    out.push(cnt >= 2 && cnt <= w * h * 0.12 ? { t: r3(f / fps), x: r3(sx / cnt / w), y: r3(sy / cnt / h) } : null);
+    out.push(cnt >= 2 && cnt <= w * h * 0.12 ? { t: round3(f / fps), x: round3(sx / cnt / w), y: round3(sy / cnt / h) } : null);
   }
   return out;
 }
@@ -205,9 +204,9 @@ export function zoomFilter(zooms, { w, h, fps, ramp = 0.45 }) {
 // --- files ----------------------------------------------------------------------------------
 export function toCutList({ source, duration, lang, engine, cuts, words }) {
   const seg = segmentsOf(cuts, duration);
-  return { version: 1, source, duration: r3(duration), lang, transcript: engine || null,
+  return { version: 1, source, duration: round3(duration), lang, transcript: engine || null,
     note: "Edit freely: set enabled to false to keep a stretch, move start/end, or add {start, end, action: cut}. Then: dvk clean <recording> --cuts <this file>",
-    cuts: cuts.map((c) => ({ enabled: true, ...c })), result: { duration: seg.duration, removed: r3(duration - seg.duration) }, words };
+    cuts: cuts.map((c) => ({ enabled: true, ...c })), result: { duration: seg.duration, removed: round3(duration - seg.duration) }, words };
 }
 
 const rt = (t, fps) => ({ OTIO_SCHEMA: "RationalTime.1", rate: fps, value: Math.round(t * fps) });
