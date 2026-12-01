@@ -125,8 +125,10 @@ export function boxContrast(rgb) {
 }
 
 function cropPixels(video, t, box, size) {
-  const x = Math.max(0, Math.floor(box.x)), y = Math.max(0, Math.floor(box.y));
-  const w = Math.max(2, Math.min(size.w - x, Math.floor(box.w))), h = Math.max(2, Math.min(size.h - y, Math.floor(box.h)));
+  // even numbers only: the crop works on 4:2:0 video and would round odd sizes by itself
+  const ev = (v) => Math.floor(v / 2) * 2;
+  const x = ev(Math.max(0, box.x)), y = ev(Math.max(0, box.y));
+  const w = ev(Math.max(2, Math.min(size.w - x, box.w))), h = ev(Math.max(2, Math.min(size.h - y, box.h)));
   if (w < 4 || h < 4) return null;
   const r = spawnSync("ffmpeg", ["-v", "error", "-ss", Math.max(0, t).toFixed(3), "-i", video, "-frames:v", "1",
     "-vf", `crop=${w}:${h}:${x}:${y}`, "-f", "rawvideo", "-pix_fmt", "rgb24", "-"], { maxBuffer: 64 << 20 });
@@ -285,7 +287,7 @@ export async function runQa({ dir, video, lang = "en", config, log = console.log
       }
     };
     sample((inputs.captionBoxes || []).map((c) => ({ ...c, t: (c.start + c.end) / 2 })), "captions", cfg.contrast.min, (r) => (r < cfg.contrast.fail ? "error" : "warn"), "caption");
-    sample((inputs.textBoxes || []).filter((b) => b.w >= 24 && b.h >= 12), "text", cfg.contrast.fail, () => "warn", "on-screen text");
+    sample((inputs.textBoxes || []).filter((b) => b.w >= 24 && b.h >= 12), "text", cfg.contrast.fail, () => "info", "on-screen text");   // a note: stage text animates in and sits on gradients, the sample can catch it mid-fade
   }
 
   for (const i of issues) if (i.scene === undefined) { const s = sceneAt(scenes, i.t ?? 0); if (s?.id) i.scene = s.id; }
