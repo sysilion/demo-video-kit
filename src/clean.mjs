@@ -8,7 +8,7 @@ import path from "node:path";
 import { spawnSync } from "node:child_process";
 import { pathToFileURL } from "node:url";
 import { ASR_HINT, normalizeWords, transcribe } from "./asr.mjs";
-import { parseFreezeSpans, subtract, union } from "./idle.mjs";
+import { stillSpans, subtract, union } from "./idle.mjs";
 import { chunkCue, toSRT, wrap } from "./captions.mjs";
 import { filterScriptArgs, fmtClock, mkdirp, run, sh } from "./util.mjs";
 
@@ -230,10 +230,8 @@ export function probe(file) {
   return { width: v.width, height: v.height, fps: Math.min(60, Math.round((a / (b || 1)) * 100) / 100) || 30, duration: parseFloat(j.format.duration), audio: (j.streams || []).some((s) => s.codec_type === "audio") };
 }
 
-export function frozenSpans(file, { min = 0.5, noise = -50, total } = {}) {
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vf", `freezedetect=n=${noise}dB:d=${min}`, "-an", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 << 20 });
-  return r.status === 0 ? parseFreezeSpans(r.stderr, total) : [];
-}
+// Where nothing on screen moves at all (typing and cursor movement count as movement).
+export const frozenSpans = (file, { min = 0.5, total } = {}) => stillSpans(file, { min, total });
 
 // The cut itself: trim/atrim per kept range (short audio fades hide the joins), then concat.
 export function cutFilter(segments, { audio = true }) {
@@ -275,7 +273,7 @@ export async function clean(file, opts = {}) {
       if (t) { words = t.words; engine = t.engine; }
       else log(`  ! no speech recognition available: only idle stretches are found. For fillers, retakes and pauses: ${ASR_HINT}`);
     }
-    const frozen = frozenSpans(src, { total: info.duration });
+    const frozen = await frozenSpans(src, { total: info.duration });
     cuts = proposeCuts({ words, duration: info.duration, frozen, lang, opts: opts.options });
     log(`clean: ${path.basename(src)} (${fmtClock(info.duration)}, ${words.length} words${engine ? ` via ${engine}` : ""})`);
   }

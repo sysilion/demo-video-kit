@@ -114,7 +114,7 @@ test("build: a slow page is fast-forwarded, narration stays in sync, the cached 
   assert.equal(again.scenes[0].duration, sc.duration);
 });
 
-test("desktop clips: freezedetect finds the still stretch and the clip is re-timed", { skip: !has("ffmpeg") }, async () => {
+test("desktop clips: the still stretch is found and the clip is re-timed", { skip: !has("ffmpeg") }, async () => {
   const { spawnSync } = await import("node:child_process");
   const { compressClip, stillSpans } = await import("../src/idle.mjs");
   const d = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-idle-"));
@@ -122,11 +122,25 @@ test("desktop clips: freezedetect finds the still stretch and the clip is re-tim
   const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=15:d=2", "-f", "lavfi", "-i", "testsrc2=s=320x180:r=15:d=2",
     "-filter_complex", "[0:v]tpad=stop_mode=clone:stop_duration=6[a];[a][1:v]concat=n=2:v=1[v]", "-map", "[v]", "-c:v", "libx264", "-pix_fmt", "yuv420p", src], { encoding: "utf8" });
   assert.equal(r.status, 0, r.stderr);
-  const still = stillSpans(src, { offset: 0.5, min: 1.2, total: 10 });
+  const still = await stillSpans(src, { offset: 0.5, min: 1.2, total: 10 });
   assert.equal(still.length, 1);
   assert.ok(Math.abs(still[0].start - 1.5) < 0.3 && Math.abs(still[0].end - 7.5) < 0.3, JSON.stringify(still));
   const p = planIdle({ still, cues: [{ start: 0.2, end: 1.2 }], audio: 1.2, duration: 9.5, actionsEnd: 9, cfg: normalizeIdle({ speed: 6 }) });
   await compressClip(src, out, p.spans, { offset: 0.5, duration: 9.5, fps: 15 });
   assert.ok(Math.abs(probeDuration(out) - p.duration) < 0.25, `${probeDuration(out)} vs ${p.duration}`);
   assert.ok(p.duration < 6);
+});
+
+test("stillSpans: a few moving pixels (a caret, typed text) are movement; a truly static picture is still", { skip: !has("ffmpeg") }, async () => {
+  const { spawnSync } = await import("node:child_process");
+  const { stillSpans } = await import("../src/idle.mjs");
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-idle-"));
+  const f = path.join(d, "caret.mp4");
+  // a 6x6 dot wanders for the first 4 seconds of an otherwise flat 8-second picture
+  const r = spawnSync("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=c=0xf4f4f0:s=1280x720:r=20:d=8", "-f", "lavfi", "-i", "color=c=0x202020:s=6x6:r=20:d=8",
+    "-filter_complex", "[0:v][1:v]overlay=x='400+150*t':y=300:enable='lt(t,4)'", "-c:v", "libx264", "-pix_fmt", "yuv420p", f], { encoding: "utf8" });
+  assert.equal(r.status, 0, r.stderr);
+  const s = await stillSpans(f, { min: 1.2, total: 8 });
+  assert.equal(s.length, 1, JSON.stringify(s));
+  assert.ok(Math.abs(s[0].start - 4) < 0.5 && Math.abs(s[0].end - 8) < 0.3, JSON.stringify(s));
 });

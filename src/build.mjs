@@ -212,14 +212,15 @@ function numberSteps(scenes) {
   });
 }
 
-export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, autoVariants, cache = true, desktop = {} } = {}) {
+// fitted: the target is a dubbed language's fit to the original length, not a cut of its own (same output folder)
+export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
   const isPreview = !!preview;
   fast = fast || isPreview;
   target = isPreview ? null : target ?? sb.length;
-  const dir = mkdirp(outDir(sb, { preview: isPreview, target }));
+  const dir = mkdirp(outDir(sb, { preview: isPreview, target: fitted ? null : target }));
   const work = mkdirp(path.join(dir, "work"));
   const base = isPreview ? { ...sb.video, width: Math.round(sb.video.width / 2), height: Math.round(sb.video.height / 2) } : sb.video;
   log(`dvk ${isPreview ? "preview" : "build"}: ${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}${target ? `, ${target}s` : ""}] → ${dir}`);
@@ -314,7 +315,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
             recs[s.id] = { duration: r.duration, actionsEnd: r.actionsEnd, audio: n.audio, clip: r.file, clipStart: r.lead, text: "", recorder: r.recorder };
             // low-motion stretches of the screen recording (nothing moved while an app loaded): fast-forward or cut
             if (s.idle && typeof s.duration !== "number") {
-              const still = (desktop.deps?.stillSpans || stillSpans)(r.file, { offset: r.lead, min: s.idle.min, total: r.lead + r.duration });
+              const still = await (desktop.deps?.stillSpans || stillSpans)(r.file, { offset: r.lead, min: s.idle.min, total: r.lead + r.duration });
               const pl = planIdle({ still, cues: n.cues, audio: n.audio, duration: r.duration, actionsEnd: r.actionsEnd, min: s.min ?? 2, cfg: s.idle });
               if (pl) {
                 const out = path.join(work, `desktop-${s.id}`, "desktop.idle.mp4");
@@ -616,7 +617,9 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     fs.writeFileSync(path.join(work, "qa-inputs.json"), JSON.stringify({ video: main, ...qaIn,
       captions: srtCues.map((c) => ({ start: c.start, end: c.end, text: c.lines.join(" ") })),
       narration: voice.backend === "mock" && !voice.recordedLines ? [] : scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ start: round(tl.starts[i] + c.start), end: round(tl.starts[i] + c.end), scene: s.id }))),
-      textBoxes: scenes.flatMap((s, i) => (recs[s.id].boxes || []).filter((b) => b.kind === "text").map((b) => ({ ...b, t: round(tl.starts[i] + b.t) }))),
+      // sampled a moment after the text first appears (entrance animations), but never past its own scene
+      textBoxes: scenes.flatMap((s, i) => (recs[s.id].boxes || []).filter((b) => b.kind === "text").map((b) => ({ ...b, scene: s.id,
+        t: round(tl.starts[i] + Math.max(b.t, Math.min(b.t + 0.8, segs[i].duration - 1))) }))),
     }, null, 2));
     log(`6/6 done in ${report.seconds}s: ${main} (${fmtClock(total)}, ${total.toFixed(1)}s)`);
     printTable(report, log);

@@ -285,7 +285,7 @@ export async function runQa({ dir, video, lang = "en", config, log = console.log
       }
     };
     sample((inputs.captionBoxes || []).map((c) => ({ ...c, t: (c.start + c.end) / 2 })), "captions", cfg.contrast.min, (r) => (r < cfg.contrast.fail ? "error" : "warn"), "caption");
-    sample((inputs.textBoxes || []).filter((b) => b.w >= 24 && b.h >= 12).map((b) => ({ ...b, t: b.t + 0.6 })), "text", cfg.contrast.fail, () => "warn", "on-screen text");
+    sample((inputs.textBoxes || []).filter((b) => b.w >= 24 && b.h >= 12), "text", cfg.contrast.fail, () => "warn", "on-screen text");
   }
 
   for (const i of issues) if (i.scene === undefined) { const s = sceneAt(scenes, i.t ?? 0); if (s?.id) i.scene = s.id; }

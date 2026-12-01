@@ -7,7 +7,7 @@
 // deliberate pauses and the closing hold are kept at real time.
 // Desktop recordings are a video file: there the low-motion spans come from ffmpeg's freezedetect.
 import fs from "node:fs";
-import { spawnSync } from "node:child_process";
+import { spawn } from "node:child_process";
 import { run } from "./util.mjs";
 
 export const IDLE_DEFAULTS = { mode: "speed", speed: 6, min: 1.2, edge: 0.2, badge: true };
@@ -152,10 +152,30 @@ export function parseFreezeSpans(stderr, total) {
   if (start != null && total > start) out.push({ start, end: total });
   return out;
 }
-export function stillSpans(file, { offset = 0, min = 1.2, noise = -50, total } = {}) {
-  const r = spawnSync("ffmpeg", ["-hide_banner", "-nostats", "-i", file, "-vf", `freezedetect=n=${noise}dB:d=${min}`, "-an", "-f", "null", "-"], { encoding: "utf8", maxBuffer: 64 << 20 });
-  if (r.status !== 0) return [];
-  return parseFreezeSpans(r.stderr, total ?? Infinity).map((s) => ({ start: s.start - offset, end: Math.min(s.end, total ?? s.end) - offset })).filter((s) => s.end > 0);
+// Spans of a video where nothing moves, not even locally. ffmpeg's freezedetect averages over the
+// whole frame, so a blinking caret or typed text counts as "frozen" there; here a frame is active as
+// soon as a few pixels of a small grey thumbnail change. Times are relative to `offset` seconds in.
+export function stillSpans(file, { offset = 0, min = 1.2, total, fps = 5, w = 320, h = 180, pixels = 3, delta = 14 } = {}) {
+  return new Promise((resolve) => {
+    const p = spawn("ffmpeg", ["-v", "error", "-i", file, "-vf", `fps=${fps},scale=${w}:${h},format=gray`, "-f", "rawvideo", "-"], { stdio: ["ignore", "pipe", "ignore"] });
+    const size = w * h, spans = [];
+    let prev = null, buf = Buffer.alloc(0), n = 0, start = 0;
+    const frame = (cur) => {
+      if (prev) {
+        let cnt = 0;
+        for (let i = 0; i < size && cnt < pixels; i++) if (Math.abs(cur[i] - prev[i]) > delta) cnt++;
+        if (cnt >= pixels) { const t = n / fps; if (t - start >= min) spans.push({ start, end: t }); start = t; }   // movement between frame n-1 and n
+      }
+      prev = Buffer.from(cur); n++;
+    };
+    p.stdout.on("data", (d) => { buf = buf.length ? Buffer.concat([buf, d]) : d; let o = 0; for (; buf.length - o >= size; o += size) frame(buf.subarray(o, o + size)); buf = buf.subarray(o); });
+    p.on("error", () => resolve([]));
+    p.on("close", () => {
+      const end = Math.min(total ?? n / fps, n / fps);
+      if (end - start >= min) spans.push({ start, end });
+      resolve(spans.map((x) => ({ start: Math.round((x.start - offset) * 1000) / 1000, end: Math.round((Math.min(x.end, total ?? x.end) - offset) * 1000) / 1000 })).filter((x) => x.end > 0 && x.end - x.start >= min));
+    });
+  });
 }
 
 // ffmpeg filter graph that plays `spans` of a clip fast (or drops them): trim + setpts per piece, then concat.
