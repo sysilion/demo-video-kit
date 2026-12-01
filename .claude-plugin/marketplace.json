@@ -1,0 +1,16 @@
+{
+  "name": "demo-video-kit",
+  "owner": { "name": "sysilion", "url": "https://github.com/sysilion" },
+  "metadata": {
+    "description": "Scripted product demo videos from a YAML storyboard, made with dvk."
+  },
+  "plugins": [
+    {
+      "name": "demo-video",
+      "source": "./",
+      "description": "Make a narrated product demo, intro or promo video from a product, repo or URL with demo-video-kit (dvk).",
+      "category": "productivity",
+      "homepage": "https://github.com/sysilion/demo-video-kit"
+    }
+  ]
+}

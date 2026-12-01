@@ -1,0 +1,9 @@
+{
+  "name": "demo-video",
+  "description": "Make a narrated product demo, intro or promo video from a product, repo or URL with demo-video-kit (dvk): storyboard, free neural TTS, captions, QA and short-form cuts.",
+  "author": { "name": "sysilion", "url": "https://github.com/sysilion" },
+  "homepage": "https://github.com/sysilion/demo-video-kit",
+  "repository": "https://github.com/sysilion/demo-video-kit",
+  "license": "MIT",
+  "keywords": ["demo-video", "video", "screen-recording", "tts", "playwright", "ffmpeg"]
+}

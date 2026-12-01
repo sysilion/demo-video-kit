@@ -27,11 +27,33 @@ dvk publish --youtube --dry-run       # title, description, tags, chapters; uplo
 
 ```sh
 brew install ffmpeg tesseract tesseract-lang uv vhs   # tesseract: OCR check; uv: runs edge-tts via uvx; vhs: real terminal scenes (all optional except ffmpeg)
+npm install -g demo-video-kit                     # puts `dvk` on your PATH
+dvk doctor --fix                                  # checks the tools and downloads Chromium for Playwright
+```
+
+Installing runs no scripts, so the browser is not downloaded until you ask for it: `dvk doctor --fix` does it, and so does `npx playwright install chromium`. To try it without installing, use `npx demo-video-kit doctor --fix`. For the tip of `main` rather than the latest release, install `github:sysilion/demo-video-kit` in place of `demo-video-kit`.
+
+From a clone instead:
+
+```sh
 git clone https://github.com/sysilion/demo-video-kit && cd demo-video-kit
 npm install && npx playwright install chromium
-npm link                                          # puts `dvk` on your PATH
-dvk doctor
+npm link
 ```
+
+### As an agent skill
+
+The `demo-video` skill in [`skills/demo-video`](skills/demo-video) teaches a coding agent to write the storyboard, build, check and iterate. Install it with whichever tool you use:
+
+```sh
+npx skills add sysilion/demo-video-kit                     # skills CLI: Claude Code, Codex, Cursor, Gemini CLI and others
+gh skill install sysilion/demo-video-kit demo-video        # GitHub CLI (preview)
+
+claude plugin marketplace add sysilion/demo-video-kit      # Claude Code plugin
+claude plugin install demo-video@demo-video-kit
+```
+
+Inside Claude Code the same thing is `/plugin install demo-video --marketplace sysilion/demo-video-kit`. `skill/` at the top of the repository is a symlink to `skills/demo-video`, kept for existing setups that point at it.
 
 `edge-tts` runs through `uvx` automatically. You can also `pipx install edge-tts`. Node 20+ is required.
 
@@ -130,7 +152,7 @@ Browser scenes are cached only when the app is known not to have changed: a stat
 
 ## Motion
 
-Cards, code, terminal and image scenes follow [motion rules](skill/references/motion-rules.md):
+Cards, code, terminal and image scenes follow [motion rules](skills/demo-video/references/motion-rules.md):
 
 - spring and easeOutExpo presets, never linear easing
 - entrances that combine fade, rise and scale
@@ -300,7 +322,7 @@ A local web app for the last mile: a scene timeline with thumbnails and duration
 
 ```sh
 claude mcp add dvk -- dvk mcp                                          # dvk on your PATH (npm link)
-claude mcp add dvk -- npx -y github:sysilion/demo-video-kit mcp        # or without installing (run `npx playwright install chromium` once)
+claude mcp add dvk -- npx -y demo-video-kit mcp        # or without installing (run `npx -y demo-video-kit doctor --fix` once)
 ```
 
 `dvk mcp` speaks the Model Context Protocol on stdio and exposes `init_from`, `plan`, `review`, `check`, `build`, `qa`, `list_styles` and `translate`. Each tool returns a one-line summary, absolute file paths and the details as structured content. Logs go to stderr; long builds send progress notifications. For other clients: `{"mcpServers": {"dvk": {"command": "dvk", "args": ["mcp"]}}}`. Uploading is deliberately not a tool.
@@ -324,7 +346,7 @@ The title, description, tags, chapters (from `<name>.chapters.txt`, when YouTube
 
 It needs no paid service and no secret. If the runner cannot reach the voice service, narration falls back to a silent placeholder of the right length (`DVK_TTS_FALLBACK=mock`), so the render still completes and the summary says so. `DVK_TTS=mock` forces that placeholder, which is also handy for offline work. A `GEMINI_API_KEY` repository secret is optional: with it, the `draft` job writes its storyboard with Gemini; without it the deterministic templates are used. Two more jobs run the tests on Linux and, on a macOS runner, compile the ScreenCaptureKit helper and run the desktop-scene tests.
 
-To use it in your own repository, copy the workflow, install dvk in it (`npm install github:sysilion/demo-video-kit`) and point the matrix at your storyboards.
+To use it in your own repository, copy the workflow, install dvk in it (`npm install demo-video-kit`) and point the matrix at your storyboards.
 
 ## Storyboard
 

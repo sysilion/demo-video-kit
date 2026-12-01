@@ -10,9 +10,8 @@ description: Make a narrated product demo, intro or promo video from a product, 
 ## Setup (once)
 
 ```sh
-command -v dvk || (git clone https://github.com/sysilion/demo-video-kit ~/demo-video-kit && cd ~/demo-video-kit \
-  && npm install && npx playwright install chromium && npm link)
-dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang uv vhs
+command -v dvk || npm install -g demo-video-kit || npm install -g github:sysilion/demo-video-kit
+dvk doctor --fix      # downloads Chromium for Playwright; needs ffmpeg; optional: brew install tesseract tesseract-lang uv vhs
 ```
 
 ## Workflow

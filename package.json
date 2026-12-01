@@ -2,15 +2,60 @@
   "name": "demo-video-kit",
   "version": "0.3.0",
   "description": "Scripted product demo videos from a YAML storyboard: browser and macOS app recording, free neural TTS narration, word-level captions, QA report, translation, a local studio and an MCP server.",
+  "keywords": [
+    "demo-video",
+    "video",
+    "screen-recording",
+    "product-demo",
+    "storyboard",
+    "playwright",
+    "ffmpeg",
+    "tts",
+    "captions",
+    "subtitles",
+    "shorts",
+    "mcp",
+    "claude-code",
+    "agent-skill",
+    "cli"
+  ],
+  "homepage": "https://github.com/sysilion/demo-video-kit#readme",
+  "bugs": {
+    "url": "https://github.com/sysilion/demo-video-kit/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/sysilion/demo-video-kit.git"
+  },
+  "license": "MIT",
+  "author": "sysilion (https://github.com/sysilion)",
   "type": "module",
-  "bin": { "dvk": "bin/dvk.mjs" },
+  "bin": {
+    "dvk": "bin/dvk.mjs"
+  },
+  "files": [
+    "bin/",
+    "src/",
+    "skills/",
+    "templates/",
+    "examples/",
+    "docs/storyboard.md",
+    "CHANGELOG.md",
+    "!**/out/",
+    "!**/.dvk-cache/",
+    "!**/*.log",
+    "!**/.DS_Store"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
+  "publishConfig": {
+    "access": "public"
+  },
   "scripts": {
     "test": "node --test test/*.test.mjs",
     "example": "node bin/dvk.mjs build examples/self-contained/storyboard.yaml"
   },
-  "engines": { "node": ">=20" },
-  "license": "MIT",
-  "repository": "github:sysilion/demo-video-kit",
   "dependencies": {
     "highlight.js": "^11.11.1",
     "playwright": "1.61.1",

@@ -90,7 +90,8 @@ usage:
   dvk beats <music file>              tempo and beat times of a music file (what music.beatSync aligns cuts to)
   dvk clicktrack <out.wav> [--bpm 120] [--seconds 16]   write a synthetic click track (for trying beat sync; no music is bundled)
   dvk voices [edge|say] [--lang ko]   list TTS voices
-  dvk doctor                          check external tools
+  dvk doctor [--fix]                  check external tools (--fix downloads the Chromium build Playwright needs)
+  dvk --version                       print the version
 
 storyboard defaults to ./storyboard.yaml`;
 
@@ -109,6 +110,10 @@ for (let i = 0; i < argv.length; i++) {
   } else pos.push(a);
 }
 const cmd = pos.shift();
+if (flags.version || cmd === "version" || cmd === "-v" || cmd === "-V") {
+  console.log(JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version);
+  process.exit(0);
+}
 
 const sbFile = (file) => {
   const f = file || (fs.existsSync("storyboard.yaml") ? "storyboard.yaml" : fs.existsSync("storyboard.yml") ? "storyboard.yml" : "storyboard.json");
@@ -389,8 +394,21 @@ async function main() {
       console.log(`${readGeminiKey() ? "✓" : "-"} gemini     ${readGeminiKey() ? "key found (translate, --llm, --auto-variants llm)" : "optional: GEMINI_API_KEY or google.key in the auth file (dvk translate, --llm gemini)"}`);
       const ds = desktopSupport();
       console.log(`${ds.ok ? "✓" : "-"} desktop    ${ds.ok ? `macOS window recording (${captureHelper() ? "ScreenCaptureKit helper" : "screencapture; swiftc would enable the ScreenCaptureKit helper"}); needs Screen Recording + Accessibility for this terminal` : ds.why}`);
-      try { const { chromium } = await import("playwright"); console.log(`✓ chromium   ${chromium.executablePath()}`); }
-      catch { console.log("✗ playwright  npm install && npx playwright install chromium"); }
+      // No postinstall downloads the browser: `dvk doctor --fix` (or `npx playwright install chromium`) does.
+      try {
+        const { chromium } = await import("playwright");
+        let exe = chromium.executablePath();
+        if (!fs.existsSync(exe) && flags.fix) {
+          const { createRequire } = await import("node:module");
+          const { spawnSync } = await import("node:child_process");
+          const cli = path.join(path.dirname(createRequire(import.meta.url).resolve("playwright/package.json")), "cli.js");
+          console.log("  chromium   not downloaded yet: running playwright install chromium");
+          spawnSync(process.execPath, [cli, "install", "chromium"], { stdio: "inherit" });
+          exe = chromium.executablePath();
+        }
+        if (fs.existsSync(exe)) console.log(`✓ chromium   ${exe}`);
+        else { console.log("✗ chromium   not downloaded: dvk doctor --fix  (or npx playwright install chromium)"); process.exitCode = 1; }
+      } catch { console.log("✗ playwright  not installed: npm install  (then dvk doctor --fix)"); process.exitCode = 1; }
       return;
     }
     default:
