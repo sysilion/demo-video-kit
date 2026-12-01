@@ -52,6 +52,10 @@ dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang 
 8. **Check.** The build fails on a secret, a forbidden word, missing expected text, or text or captions inside a short-form safe zone. To re-run the check alone: `dvk check`. Never ship a video that failed the check.
 9. **Report.** Give the absolute paths of the MP4s and the review sheet, the per-scene table and the total from the build log, and anything in `report.json` under `length.notes` or `safeZones`.
 
+## PR demos
+
+For "make a demo for this PR" run `dvk pr --base <base branch> [--lang ko] [--llm gemini] [--url http://localhost:PORT]` in the repo on the PR branch. It reads the diff, finds the affected routes, components and CLI commands, and builds a 15–30s video with a GIF and `pr-demo.md` in `.dvk-pr/<sha>/`. Report the absolute paths and show the snippet. Edit `.dvk-pr/<sha>/storyboard.yaml` and `dvk build` it to refine. Posting is a separate, explicit step: only add `--comment owner/repo#n` (with `--assets-url` or `--upload` for the media) when the user asked for the comment to be posted.
+
 ## Iterating
 
 - **Narration finishes before the actions do,** leaving long silence: add narration, or use `pause:` less. **Actions are cut off:** add a `cue:` or a later line.

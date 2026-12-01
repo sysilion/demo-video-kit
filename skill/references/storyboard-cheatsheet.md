@@ -112,3 +112,4 @@ Word captions: `captions: { words: highlight }` (karaoke: current word lit) or `
 Render cache: on by default; `cache: { fingerprint: [../app/src, { run: "git -C ../app rev-parse HEAD" }] }` lets browser scenes of a non-static app be reused; `cache: false` per scene or top level; `dvk build --no-cache`; `dvk cache clean`.
 Editable timeline: `timeline/<name>.otio` and `.fcpxml` are written with every build (scene clips, narration, music, captions, chapter markers); `outputs: { timeline: false }` to skip.
 Draft from a repo or URL: `dvk init demo --from ../app [--url http://localhost:3000]` or `--from https://site` with `--lang ko|en --style X --duration 30 [--llm gemini]`; it dry-runs the draft and repairs or flags selectors (`# !` lines at the top).
+PR demo: `dvk pr --base main [--duration 20] [--lang ko] [--llm gemini] [--url http://localhost:3000]` → `.dvk-pr/<sha>/` with the mp4, GIF and `pr-demo.md`; posts only with `--comment owner/repo#n`.

@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
 import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, serveStatic, startServers } from "../src/build.mjs";
 import { initFrom } from "../src/draft.mjs";
+import { prDemo } from "../src/pr.mjs";
 import { launchBrowser } from "../src/record.mjs";
 import { review } from "../src/review.mjs";
 import { parseLength } from "../src/planner.mjs";
@@ -24,6 +25,12 @@ usage:
   dvk init [dir] --from <repo path | URL> [--lang ko|en] [--style ..] [--duration 30] [--llm gemini]
             [--url http://localhost:3000] [--pages 4]   draft a storyboard (hook, flows, CTA) from a repo's
                                       README/metadata/routes or by crawling a site, then dry-run and repair it
+  dvk pr [--base main] [--head HEAD] [--repo .] [--lang ko|en] [--style dev] [--duration 20] [--llm gemini]
+            [--url http://localhost:3000] [--no-build] [--out dir]
+            [--comment owner/repo#n [--assets-url URL | --upload]]
+                                      demo video for a pull request: reads the git diff, finds the affected routes,
+                                      components and CLI, builds a 15–30s video + a markdown snippet (GIF + mp4 link).
+                                      Posts to the PR only with --comment
   dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
             [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
@@ -51,7 +58,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "comment"].includes(k)) flags[k] = argv[++i];
+    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url"].includes(k)) flags[k] = argv[++i];
     else flags[k] = true;
   } else pos.push(a);
 }
@@ -97,6 +104,19 @@ async function main() {
       fs.writeFileSync(sbFile, sbText);
       if (!fs.existsSync(path.join(dir, "site", "index.html"))) fs.copyFileSync(path.join(tpl, "site", "index.html"), path.join(dir, "site", "index.html"));
       console.log(`created ${sbFile} and site/index.html\nnext: cd ${path.relative(process.cwd(), dir) || "."} && dvk preview intro && dvk build`);
+      return;
+    }
+    case "pr": {
+      const llm = flags.llm === true ? "gemini" : flags.llm ?? process.env.DVK_LLM;
+      const r = await prDemo({ repo: flags.repo || ".", base: flags.base || "main", head: flags.head || "HEAD", lang: flags.lang || "en", style: flags.style,
+        duration: flags.duration ? parseLength(flags.duration) : undefined, llm, url: flags.url, out: flags.out, comment: flags.comment,
+        assetsUrl: flags["assets-url"], upload: !!flags.upload, doBuild: !flags["no-build"],
+        deps: { launchBrowser, serveStatic, loadStoryboard, preflight, build: (sb, o) => build(sb, { ...o, cache: !flags["no-cache"] }) } });
+      console.log(`\nstoryboard: ${r.storyboard}`);
+      if (r.files.mp4) console.log(`video:      ${r.files.mp4}\ngif:        ${r.files.gif}`);
+      console.log(`snippet:    ${r.markdown}`);
+      console.log(r.posted != null ? `posted to ${flags.comment}` : "not posted (pass --comment owner/repo#n to post it with gh)");
+      console.log("\n" + fs.readFileSync(r.markdown, "utf8"));
       return;
     }
     case "validate": {

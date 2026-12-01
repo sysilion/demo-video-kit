@@ -61,6 +61,30 @@ The draft is a hook card, one to three flows (by `--duration`), and a CTA card, 
 
 Before it finishes, `init --from` runs `dvk check --dry-run` on the draft. A selector that does not resolve is replaced by the element's next candidate; when none is left the step is marked `optional: true` and flagged in a comment at the top of the file and in the command output. Third-party requests that fail on a real site go to `check.ignoreRequests`. The exit code is non-zero if the dry run still fails.
 
+## PR demo mode
+
+`dvk pr [--base main]` makes a 15–30 second demo of a pull request, to paste into its description:
+
+```sh
+dvk pr --base main                      # in the repo, on the PR branch (--base HEAD~1 demos the last commit)
+dvk pr --base main --lang ko --llm gemini --duration 25
+dvk pr --base main --url http://localhost:3000        # also record the affected route of a running app
+```
+
+It reads the diff from the merge base and works out what the change touches with heuristics: new CLI commands and flags (compared with the base version of the file, so existing ones are not reported), routes (file-system routes and route declarations in the changed files), components, docs and tests. From that it drafts a feature-focused storyboard: a hook card with the title and the size of the change, a "what changed" card, the most substantial added code (or `git diff --stat`), and an outro. When a static page in the repo changed, it screenshots the page at the base revision and now, and shows **before** and **after** stills followed by a live flow on the new page. `--llm gemini` rewrites the narration from those facts (optional; templates otherwise). The video is fitted to `--duration` (default 20, clamped to 15–30).
+
+Outputs go to `.dvk-pr/<sha>/`, which ignores itself in git: `storyboard.yaml` (edit and `dvk build` it again), the mp4, a GIF of the whole cut, and `pr-demo.md`:
+
+```md
+### Demo: Add task export
+![Add task export](pr-demo.preview.gif)
+[▶ Watch with narration (mp4, 20s)](pr-demo.mp4)
+| Changed | 6 files (+48 −3) in 2 commits |
+| Commands | `export` |
+```
+
+Paste the snippet into the PR and drag the two files into the comment box; GitHub uploads them and fills in the URLs. **Nothing is posted unless you pass `--comment owner/repo#123`**, which posts the snippet with `gh pr comment`. A posted comment needs URLs for the media: give `--assets-url https://…/dir` if you host the files yourself, or `--upload` to put them on a prerelease `dvk-pr-<n>` of that repo with `gh release upload`. With neither, the comment carries the summary table and says the video was rendered locally.
+
 ## Word-highlighted captions
 
 `captions: {words: highlight}` (or `--word-captions highlight`) lights up the word being spoken, karaoke-style: words already said stay bright and upcoming ones are dimmed. `words: {mode: pop, max: 2}` shows only 1–3 words at a time with a small punch-in, for shorts. `meme-shorts` (pop) and `dev-explainer-kr` (highlight) turn it on by default; `captions: {words: false}` or `--word-captions off` turns it off.
