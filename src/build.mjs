@@ -56,6 +56,82 @@ function numberSteps(scenes) {
   });
 }
 
+// Beat sync: the beats of the user's music file. Null when it is off or the file has no steady beat.
+function loadBeats(sb, { log, warn }) {
+  const bs = sb.music?.beatSync;
+  if (!bs) return null;
+  try {
+    const a = analyzeBeats(sb.music.file, { cacheDir: cachePath(sb.baseDir, "beats"), meter: bs.meter });
+    if (a.beats.length >= 4) {
+      log(`   music: ${a.bpm} BPM, ${a.beats.length} beats in ${a.duration.toFixed(1)}s (${a.engine}); cuts snap to the beat within ±${Math.round(bs.window * 1000)} ms`);
+      return { ...bs, analysis: a, grid: beatGrid(a, 3600) };
+    }
+    warn(`beat sync: no steady beat found in ${path.basename(sb.music.file)}; cuts stay where they are`);
+  } catch (e) { warn(`beat sync skipped: ${firstLine(e)}`); }
+  return null;
+}
+
+// --- recording one scene ----------------------------------------------------------------------
+// Each recorder returns the scene's recording {duration, actionsEnd, audio, text, clip | concat, ...}.
+// `n` is the scene's narration {cues, audio}; idle compression rewrites both. `ctx` is what the
+// recorders share: the storyboard (as given and with the planned voice rate), the browser, the
+// work folder, the frame size, and this scene's terminal output, URL resolver and timeline offset.
+
+// A terminal scene in a real terminal (vhs).
+async function recordVhsScene(s, n, { sb, sbp, work, termSteps }) {
+  const tp = s.theme?.preset ?? sb.theme.preset;
+  const vs = { ...(sb.vhsStyle || {}), ...(typeof s.vhs === "object" ? s.vhs : {}) };
+  if (!vs.background && (sb.theme.background || s.look)) vs.background = canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look);
+  const r = await renderVhs({ ...s, vhs: vs }, termSteps, sbp, { dir: path.join(work, `vhs-${s.id}`), audio: n.audio, cueStarts: n.cues.map((c) => c.start), preset: tp });
+  const duration = round(Math.max(r.duration, n.audio + (s.hold ?? sb.timing.hold)));
+  return { duration, actionsEnd: round(r.duration), audio: n.audio, clip: r.file,
+    text: (termSteps || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n") };
+}
+
+// A macOS app window, recorded from the live screen.
+async function recordDesktopScene(s, n, { sb, work, warn, desktop }) {
+  const r = await recordDesktop(s, { cues: n.cues, audio: n.audio, dir: path.join(work, `desktop-${s.id}`), hold: sb.timing.hold, fps: sb.video.fps, warn, deps: desktop.deps });
+  return { duration: r.duration, actionsEnd: r.actionsEnd, audio: n.audio, clip: r.file, clipStart: r.lead, text: "", recorder: r.recorder };
+}
+
+// Low-motion stretches of a screen recording (nothing moved while an app loaded): fast-forward or cut.
+async function compressDesktopIdle(s, n, rec, { sb, work, log, desktop }) {
+  if (!s.idle || typeof s.duration === "number") return;
+  const { clip: file, clipStart: lead } = rec;
+  const still = await (desktop.deps?.stillSpans || stillSpans)(file, { offset: lead, min: s.idle.min, total: lead + rec.duration });
+  const pl = planIdle({ still, cues: n.cues, audio: n.audio, duration: rec.duration, actionsEnd: rec.actionsEnd, min: s.min ?? 2, cfg: s.idle });
+  if (!pl) return;
+  const out = path.join(work, `desktop-${s.id}`, "desktop.idle.mp4");
+  await (desktop.deps?.compressClip || compressClip)(file, out, pl.spans, { offset: lead, duration: rec.duration, fps: sb.video.fps });
+  Object.assign(rec, { clip: out, clipStart: 0, duration: pl.duration, actionsEnd: pl.actionsEnd, idle: { spans: pl.spans, saved: pl.saved } });
+  n.cues = pl.cues; n.audio = rec.audio = pl.audio;
+  log(`   ${s.id}: ${idleSummary(pl)}`);
+}
+
+// Everything staged in the browser: cards, pages, the HTML terminal, code, diagrams.
+async function recordStagedScene(s, n, { sbp, browser, work, base, isPreview, warn, log, resolveUrl, termSteps, offset }) {
+  const dir = path.join(work, `rec-${s.id}`);
+  const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir, scale: isPreview ? 0.5 : 1, warn, resolveUrl, termSteps, offset });
+  const out = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat, boxes: rec.boxes };
+  // idle and loading compression: long gaps between change-only frames plus the recorder's wait log
+  if (s.idle && s.type === "browser" && typeof s.duration !== "number") {
+    const ev = rec.capture.events;
+    const pl = planIdle({ still: frameGaps(rec.capture.frames.map((f) => f.t), rec.duration, s.idle.min), waits: ev.filter((e) => e.kind === "wait"),
+      pauses: ev.filter((e) => e.kind === "pause"), cues: n.cues, audio: n.audio, duration: rec.duration, actionsEnd: rec.actionsEnd, min: s.min ?? 2, cfg: s.idle });
+    if (pl) {
+      fs.writeFileSync(rec.concat, remapConcat(rec.capture.frames, rec.duration, pl.map));
+      const fast = s.idle.badge !== false && s.idle.mode === "speed" ? pl.spans.map((x) => ({ start: x.to, end: x.toEnd })).filter((x) => x.end - x.start >= 0.12) : [];
+      const badge = fast.length ? { png: await renderBadge(browser, path.join(dir, "ff.png"), { factor: pl.factor, height: base.height, text: typeof s.idle.badge === "string" ? s.idle.badge : undefined }), spans: fast } : null;
+      Object.assign(out, { duration: pl.duration, actionsEnd: pl.actionsEnd, badge, idle: { spans: pl.spans, saved: pl.saved },
+        boxes: (rec.boxes || []).map((b) => ({ ...b, t: pl.map(b.t) })) });
+      n.cues = pl.cues; n.audio = out.audio = pl.audio;
+      log(`   ${s.id}: ${idleSummary(pl)}`);
+    }
+  }
+  if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
+  return out;
+}
+
 // fitted: the target is a dubbed language's fit to the original length, not a cut of its own (same output folder)
 export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
@@ -98,15 +174,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
 
   const warn = (m) => log(`   ! ${m}`);
   // beat sync: the beats of the user's music file; cuts are nudged onto them after recording
-  let beat = null;
-  const bs = !isPreview && sb.music?.beatSync;
-  if (bs) {
-    try {
-      const a = analyzeBeats(sb.music.file, { cacheDir: cachePath(sb.baseDir, "beats"), meter: bs.meter });
-      if (a.beats.length >= 4) { beat = { ...bs, analysis: a, grid: beatGrid(a, 3600) }; log(`   music: ${a.bpm} BPM, ${a.beats.length} beats in ${a.duration.toFixed(1)}s (${a.engine}); cuts snap to the beat within ±${Math.round(bs.window * 1000)} ms`); }
-      else warn(`beat sync: no steady beat found in ${path.basename(sb.music.file)}; cuts stay where they are`);
-    } catch (e) { warn(`beat sync skipped: ${firstLine(e)}`); }
-  }
+  const beat = isPreview ? null : loadBeats(sb, { log, warn });
   const xOf = (s) => (s.transition.type === "none" ? 1 / sb.video.fps : s.transition.duration);
   const slackOf = (r) => Math.max(0, r.duration - Math.max(r.audio ?? 0, r.actionsEnd ?? 0) - 0.15);
   const srv = await startServers(sb, log);
@@ -141,34 +209,16 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
           scale: isPreview ? 0.5 : 1, fast, extra: { base, vhs: !!(useVhs && hasVhs()), hold: sb.timing.hold } }) : null;
         const hit = key ? scache.get(key) : null;
         const tRec = Date.now();
+        const ctx = { sb, sbp, browser, work, base, isPreview, warn, log, desktop, resolveUrl: srv.resolveUrl, termSteps: term[s.id], offset: elapsed };
         if (hit) {
           recs[s.id] = { ...hit.meta, audio: n.audio, cachedSeg: hit.seg, key };
           if (hit.meta.idle?.spans?.length) { const m = mapFrom(hit.meta.idle.spans); n.cues = remapCues(n.cues, m); n.audio = recs[s.id].audio = m(n.audio); }   // the cached segment is already compressed
-        } else if (useVhs && hasVhs()) {
-          const tp = s.theme?.preset ?? sb.theme.preset;
-          const vs = { ...(sb.vhsStyle || {}), ...(typeof s.vhs === "object" ? s.vhs : {}) };
-          if (!vs.background && (sb.theme.background || s.look)) vs.background = canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look);
-          const r = await renderVhs({ ...s, vhs: vs }, term[s.id], sbp, { dir: path.join(work, `vhs-${s.id}`), audio: n.audio, cueStarts: n.cues.map((c) => c.start), preset: tp });
-          const duration = round(Math.max(r.duration, n.audio + (s.hold ?? sb.timing.hold)));
-          recs[s.id] = { duration, actionsEnd: round(r.duration), audio: n.audio, clip: r.file,
-            text: (term[s.id] || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n") };
-        } else if (s.type === "desktop") {
+        } else if (useVhs && hasVhs()) recs[s.id] = await recordVhsScene(s, n, ctx);
+        else if (s.type === "desktop") {
           // a live screen: when it cannot be recorded after all (permission, missing window) the scene is left out
           try {
-            const r = await recordDesktop(s, { cues: n.cues, audio: n.audio, dir: path.join(work, `desktop-${s.id}`), hold: sb.timing.hold, fps: sb.video.fps, warn, deps: desktop.deps });
-            recs[s.id] = { duration: r.duration, actionsEnd: r.actionsEnd, audio: n.audio, clip: r.file, clipStart: r.lead, text: "", recorder: r.recorder };
-            // low-motion stretches of the screen recording (nothing moved while an app loaded): fast-forward or cut
-            if (s.idle && typeof s.duration !== "number") {
-              const still = await (desktop.deps?.stillSpans || stillSpans)(r.file, { offset: r.lead, min: s.idle.min, total: r.lead + r.duration });
-              const pl = planIdle({ still, cues: n.cues, audio: n.audio, duration: r.duration, actionsEnd: r.actionsEnd, min: s.min ?? 2, cfg: s.idle });
-              if (pl) {
-                const out = path.join(work, `desktop-${s.id}`, "desktop.idle.mp4");
-                await (desktop.deps?.compressClip || compressClip)(r.file, out, pl.spans, { offset: r.lead, duration: r.duration, fps: sb.video.fps });
-                Object.assign(recs[s.id], { clip: out, clipStart: 0, duration: pl.duration, actionsEnd: pl.actionsEnd, idle: { spans: pl.spans, saved: pl.saved } });
-                n.cues = pl.cues; n.audio = recs[s.id].audio = pl.audio;
-                log(`   ${s.id}: ${idleSummary(pl)}`);
-              }
-            }
+            recs[s.id] = await recordDesktopScene(s, n, ctx);
+            await compressDesktopIdle(s, n, recs[s.id], ctx);
           } catch (e) {
             warn(`${firstLine(e)}; scene left out`);
             skipped.push(s.id);
@@ -178,27 +228,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
           const clipLen = probeDuration(s.src) - (s.start || 0);
           const duration = round(s.duration === "clip" ? Math.max(clipLen, n.audio) : s.duration ?? Math.max(n.audio + (s.hold ?? sb.timing.hold), 2));
           recs[s.id] = { duration, actionsEnd: 0, audio: n.audio, text: "" };
-        } else {
-          const rec = await recordScene(browser, s, sbp, { cues: n.cues, audio: n.audio, dir: path.join(work, `rec-${s.id}`),
-            scale: isPreview ? 0.5 : 1, warn, resolveUrl: srv.resolveUrl, termSteps: term[s.id], offset: elapsed });
-          recs[s.id] = { duration: rec.duration, actionsEnd: rec.actionsEnd, audio: n.audio, text: rec.text, concat: rec.concat, boxes: rec.boxes };
-          // idle and loading compression: long gaps between change-only frames plus the recorder's wait log
-          if (s.idle && s.type === "browser" && typeof s.duration !== "number") {
-            const ev = rec.capture.events;
-            const pl = planIdle({ still: frameGaps(rec.capture.frames.map((f) => f.t), rec.duration, s.idle.min), waits: ev.filter((e) => e.kind === "wait"),
-              pauses: ev.filter((e) => e.kind === "pause"), cues: n.cues, audio: n.audio, duration: rec.duration, actionsEnd: rec.actionsEnd, min: s.min ?? 2, cfg: s.idle });
-            if (pl) {
-              fs.writeFileSync(rec.concat, remapConcat(rec.capture.frames, rec.duration, pl.map));
-              const fast_ = s.idle.badge !== false && s.idle.mode === "speed" ? pl.spans.map((x) => ({ start: x.to, end: x.toEnd })).filter((x) => x.end - x.start >= 0.12) : [];
-              const badge = fast_.length ? { png: await renderBadge(browser, path.join(work, `rec-${s.id}`, "ff.png"), { factor: pl.factor, height: base.height, text: typeof s.idle.badge === "string" ? s.idle.badge : undefined }), spans: fast_ } : null;
-              Object.assign(recs[s.id], { duration: pl.duration, actionsEnd: pl.actionsEnd, badge, idle: { spans: pl.spans, saved: pl.saved },
-                boxes: (rec.boxes || []).map((b) => ({ ...b, t: pl.map(b.t) })) });
-              n.cues = pl.cues; n.audio = recs[s.id].audio = pl.audio;
-              log(`   ${s.id}: ${idleSummary(pl)}`);
-            }
-          }
-          if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
-        }
+        } else recs[s.id] = await recordStagedScene(s, n, ctx);
         const r = recs[s.id];
         if (!hit) { r.key = key; r.recSecs = (Date.now() - tRec) / 1000; }
         elapsed += r.duration - (s.transition.type === "none" ? 0 : s.transition.duration);
