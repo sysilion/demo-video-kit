@@ -15,9 +15,27 @@ export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "wait
   "spotlight", "zoom", "unzoom", "lowerThird", "clear", "cue", "pause", "eval", "select"];
 export const FORMATS = { "16x9": [16, 9], "9x16": [9, 16], "1x1": [1, 1], "4x5": [4, 5] };
 
+// edge-tts neural voices per language: [female, male]. A dubbed language gets the voice of the same gender.
+export const EDGE_VOICES = {
+  en: ["en-US-AriaNeural", "en-US-AndrewNeural"], ko: ["ko-KR-SunHiNeural", "ko-KR-InJoonNeural"], ja: ["ja-JP-NanamiNeural", "ja-JP-KeitaNeural"],
+  zh: ["zh-CN-XiaoxiaoNeural", "zh-CN-YunxiNeural"], es: ["es-ES-ElviraNeural", "es-ES-AlvaroNeural"], fr: ["fr-FR-DeniseNeural", "fr-FR-HenriNeural"],
+  de: ["de-DE-KatjaNeural", "de-DE-ConradNeural"], pt: ["pt-BR-FranciscaNeural", "pt-BR-AntonioNeural"], it: ["it-IT-ElsaNeural", "it-IT-DiegoNeural"],
+  ru: ["ru-RU-SvetlanaNeural", "ru-RU-DmitryNeural"], hi: ["hi-IN-SwaraNeural", "hi-IN-MadhurNeural"], id: ["id-ID-GadisNeural", "id-ID-ArdiNeural"],
+  vi: ["vi-VN-HoaiMyNeural", "vi-VN-NamMinhNeural"], th: ["th-TH-PremwadeeNeural", "th-TH-NiwatNeural"], ar: ["ar-SA-ZariyahNeural", "ar-SA-HamedNeural"],
+  tr: ["tr-TR-EmelNeural", "tr-TR-AhmetNeural"], nl: ["nl-NL-ColetteNeural", "nl-NL-MaartenNeural"], pl: ["pl-PL-ZofiaNeural", "pl-PL-MarekNeural"],
+};
+const MALE = /-(Andrew|Brian|Guy|Christopher|Eric|Roger|Steffan|Davis|Tony|Jason|Ryan|Thomas|William|InJoon|Hyunsu|BongJin|GookMin|Keita|Daichi|Naoki|Yunxi|Yunyang|Yunjian|Alvaro|Jorge|Henri|Conrad|Killian|Florian|Antonio|Diego|Dmitry|Madhur|Ardi|NamMinh|Niwat|Hamed|Ahmet|Maarten|Marek)/;
+// A voice named for another language (ko-KR-InJoonNeural while building ja) → that language's voice of the same gender.
+export function matchVoice(name, lang) {
+  const m = /^([a-z]{2,3})-[A-Za-z]{2,4}-/.exec(String(name || ""));
+  const l2 = String(lang).slice(0, 2);
+  if (!m || m[1] === l2) return name || undefined;
+  const v = EDGE_VOICES[l2];
+  return v ? v[MALE.test(name) ? 1 : 0] : name;
+}
 const DEFAULT_VOICES = {
-  edge: { en: "en-US-AriaNeural", ko: "ko-KR-SunHiNeural", ja: "ja-JP-NanamiNeural", zh: "zh-CN-XiaoxiaoNeural" },
-  say: { en: "Samantha", ko: "Yuna", ja: "Kyoko", zh: "Tingting" },
+  edge: Object.fromEntries(Object.entries(EDGE_VOICES).map(([k, v]) => [k, v[0]])),
+  say: { en: "Samantha", ko: "Yuna", ja: "Kyoko", zh: "Tingting", es: "Mónica", fr: "Thomas", de: "Anna", pt: "Luciana", it: "Alice" },
 };
 
 export class StoryboardError extends Error {}
@@ -25,7 +43,8 @@ export class StoryboardError extends Error {}
 export function loadStoryboard(file, opts = {}) {
   const abs = path.resolve(file);
   const text = expandEnv(fs.readFileSync(abs, "utf8"));
-  const raw = abs.endsWith(".json") ? JSON.parse(text) : YAML.parse(text);
+  // opts.raw: an already parsed storyboard (auto-translation fills in languages in memory)
+  const raw = opts.raw ?? (abs.endsWith(".json") ? JSON.parse(text) : YAML.parse(text));
   return normalize(raw, { ...opts, baseDir: path.dirname(abs), file: abs });
 }
 
@@ -115,7 +134,10 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   if (typeof voiceCfg[lang] === "string") Object.assign(perLang, { voice: voiceCfg[lang] });
   const voice = {
     backend,
-    voice: perLang.voice || voiceCfg.voice || st.voice?.[backend]?.[lang.slice(0, 2)] ||
+    // an explicit per-language voice wins; a voice pinned for another language (or the style's voice for its
+    // own languages) is swapped for the matching voice of this language, same gender
+    voice: perLang.voice || (backend === "edge" ? matchVoice(voiceCfg.voice, lang) : voiceCfg.voice) || st.voice?.[backend]?.[lang.slice(0, 2)] ||
+      (backend === "edge" && matchVoice(Object.values(st.voice?.[backend] || {})[0], lang)) ||
       DEFAULT_VOICES[backend]?.[lang.slice(0, 2)] || DEFAULT_VOICES[backend]?.en,
     rate: rateMul(perLang.rate ?? voiceCfg.rate ?? st.voice?.rate),
     pitch: perLang.pitch ?? voiceCfg.pitch,
@@ -189,7 +211,9 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   });
 
   return {
-    file, baseDir, lang, languages, title: sb.title || path.basename(file || "demo", path.extname(file || "")),
+    file, baseDir, lang, languages, defaultLang: defLang,
+    translate: { auto: !!(raw.auto ?? raw.translate?.auto), fit: isObj(raw.translate) || raw.auto ? raw.translate?.fit !== false : false },
+    title: sb.title || path.basename(file || "demo", path.extname(file || "")),
     name: sb.name || slug(sb.title || path.basename(file || "demo", path.extname(file || ""))),
     video, voice, theme: { preset: "dark", ...(sb.theme || {}) },
     serve: sb.serve ? resolve(sb.serve) : null,

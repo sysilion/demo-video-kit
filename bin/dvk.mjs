@@ -18,6 +18,9 @@ import { listVoices } from "../src/tts/index.mjs";
 import { has } from "../src/util.mjs";
 import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
 import { runQa } from "../src/qa.mjs";
+import { autoTranslate, translateFile, TranslateError } from "../src/translate.mjs";
+import { estimateTimeline } from "../src/review.mjs";
+import YAML from "yaml";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -38,6 +41,11 @@ usage:
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
             [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
             [--strict] [--no-qa]                  the quality report runs last; --strict fails the build on any warning
+  dvk translate [storyboard] --to en,ja [--glossary terms.yaml] [--dry-run] [--build]
+                                      translate narration, captions and card text with Gemini (cached; {placeholders},
+                                      code and glossary terms are kept) and write the language maps into the YAML.
+                                      Each language gets a matching edge-tts voice and is re-fitted to the original length.
+                                      Or set  translate: {auto: true}  and list  languages: [ko, en, ja]
   dvk qa [storyboard | video.mp4] [--lang ko] [--strict]   quality report for the last build: loudness (-14 LUFS /
                                       -1 dBTP), caption reading speed, contrast, black and frozen frames, silence
                                       gaps, A/V mismatch → score + issues with timestamps (qa.json, qa.md)
@@ -64,22 +72,46 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url"].includes(k)) flags[k] = argv[++i];
+    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music"].includes(k)) flags[k] = argv[++i];
     else flags[k] = true;
   } else pos.push(a);
 }
 const cmd = pos.shift();
 
-function load(file, lang) {
+const sbFile = (file) => {
   const f = file || (fs.existsSync("storyboard.yaml") ? "storyboard.yaml" : fs.existsSync("storyboard.yml") ? "storyboard.yml" : "storyboard.json");
   if (!fs.existsSync(f)) throw new StoryboardError(`storyboard not found: ${f}`);
-  return loadStoryboard(f, { lang, style: flags.style, styles: flags.styles, length: flags.duration ?? flags.length,
+  return f;
+};
+// `translate: {auto: true}`: languages without text are translated in memory (cached), nothing is written
+const autoRaw = new Map();
+async function load(file, lang) {
+  const f = sbFile(file);
+  let raw;
+  if (lang && lang !== "all") {
+    const k = `${path.resolve(f)}|${lang}`;
+    if (!autoRaw.has(k)) {
+      const r = await autoTranslate(f, { to: [lang], log: console.log });
+      if (r?.edits) console.log(`translate: ${lang} filled in automatically (${r.stats[lang].strings} strings, ${r.stats[lang].cached} cached)`);
+      autoRaw.set(k, r?.raw);
+    }
+    raw = autoRaw.get(k);
+  }
+  return loadStoryboard(f, { lang, raw, style: flags.style, styles: flags.styles, length: flags.duration ?? flags.length,
     words: flags["word-captions"] === undefined ? undefined : flags["word-captions"] === true ? "highlight" : flags["word-captions"] });
 }
-function langsOf(file) {
-  const sb = load(file);
+async function langsOf(file) {
+  const sb = await load(file);
   if (flags.lang === "all") return sb.languages;
   return [flags.lang || sb.lang];
+}
+// A dubbed language is re-fitted to the length of the original (shorter variants, a slightly faster read)
+const fitCache = new Map();
+async function fitTarget(file, sb) {
+  if (!sb.translate.fit || sb.lang === sb.defaultLang || sb.length) return undefined;
+  const k = path.resolve(sbFile(file));
+  if (!fitCache.has(k)) { const base = await load(file, sb.defaultLang); fitCache.set(k, Math.round((await estimateTimeline(base, base.scenes)).total * 10) / 10); }
+  return fitCache.get(k);
 }
 
 async function main() {
@@ -126,7 +158,7 @@ async function main() {
       return;
     }
     case "validate": {
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       console.log(`${sb.title} [${sb.lang}] voice=${sb.voice.backend}:${sb.voice.voice} formats=${sb.outputs.formats.map((f) => f.aspect || f).join(",")}`);
       for (const s of sb.scenes) console.log(`  ${s.id.padEnd(14)} ${s.type.padEnd(8)} ${s.lines.length} line(s)${s.actions ? `, ${s.actions.length} action(s)` : ""}  ${s.lines[0]?.text?.slice(0, 60) || ""}`);
       return;
@@ -136,14 +168,16 @@ async function main() {
       const targets = flags.variants ? String(flags.variants).split(",").map((v) => parseLength(v)) : [undefined];
       const summary = [];
       if (!flags["no-preflight"]) {
-        const pf = await preflight(load(pos[0], langsOf(pos[0])[0]), { cache: !flags["no-cache"] });
+        const pf = await preflight(await load(pos[0], (await langsOf(pos[0]))[0]), { cache: !flags["no-cache"] });
         if (!pf.ok) { console.error("✗ preflight failed; fix the storyboard (or pass --no-preflight)"); process.exit(1); }
       }
-      for (const lang of langsOf(pos[0])) {
+      for (const lang of await langsOf(pos[0])) {
         for (const target of targets) {
-          const sb = load(pos[0], lang);
+          const sb = await load(pos[0], lang);
           try {
-            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"], cache: !flags["no-cache"],
+            const fit = target === undefined ? await fitTarget(pos[0], sb) : undefined;
+            if (fit) console.log(`translate: fitting ${lang} to the ${sb.defaultLang} length (${fit}s)`);
+            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target: target ?? fit, autoVariants: flags["auto-variants"], cache: !flags["no-cache"],
               qa: flags["no-qa"] || flags.only ? false : flags.strict ? "strict" : true });
             summary.push(r);
           } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); summary.push(e.report); failed = true; }
@@ -158,7 +192,7 @@ async function main() {
       return;
     }
     case "plan": {
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       const target = sb.length;
       if (!target) throw new Error("usage: dvk plan [storyboard] --duration 30   (or set length: in the storyboard)");
       let scenes = sb.scenes;
@@ -176,7 +210,7 @@ async function main() {
       return;
     }
     case "review": {
-      let sb = load(pos[0], flags.lang);
+      let sb = await load(pos[0], flags.lang);
       let scenes = sb.scenes;
       if (flags.only) scenes = scenes.filter((s) => flags.only.split(",").includes(s.id));
       if (sb.length) { const p = await planFit(sb, scenes, sb.length); ({ scenes, sb } = applyPlan(sb, scenes, p)); }
@@ -192,13 +226,13 @@ async function main() {
     case "preview": {
       const ids = (pos.shift() || "").split(",").filter(Boolean);
       if (!ids.length) throw new Error("usage: dvk preview <scene>[,scene] [storyboard]");
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       const r = await build(sb, { preview: ids, check: false });
       console.log(r.files["16x9"]);
       return;
     }
     case "check": {
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       if (flags["dry-run"]) {
         const r = await preflight(sb);
         if (!r.ok) process.exit(1);
@@ -210,6 +244,28 @@ async function main() {
       if (!r.ok) process.exit(1);
       return;
     }
+    case "translate": {
+      const f = sbFile(pos[0]);
+      const to = flags.to && flags.to !== true ? String(flags.to).split(",").map((x) => x.trim()).filter(Boolean) : undefined;
+      const glossary = flags.glossary ? YAML.parse(fs.readFileSync(flags.glossary, "utf8")) : undefined;
+      const r = await translateFile(f, { to, glossary, write: !flags["dry-run"] });
+      console.log(`${flags["dry-run"] ? "would write" : r.edits ? "wrote" : "nothing to add to"} ${f}: ${r.edits} field(s), languages: [${r.languages.join(", ")}]`);
+      if (flags["dry-run"]) { console.log(r.text); return; }
+      const base = await load(f, r.from);
+      const ref = await estimateTimeline(base, base.scenes);
+      console.log(`  ${r.from.padEnd(3)} ${ref.total.toFixed(1)}s  voice ${base.voice.voice}`);
+      for (const lang of r.to) {
+        const sb = await load(f, lang);
+        const est = await estimateTimeline(sb, sb.scenes);
+        console.log(`  ${lang.padEnd(3)} ${est.total.toFixed(1)}s  voice ${sb.voice.voice}  (${est.total > ref.total ? "+" : ""}${(est.total - ref.total).toFixed(1)}s before fitting)`);
+      }
+      if (flags.build) for (const lang of r.to) {
+        const sb = await load(f, lang);
+        const target = sb.length ?? Math.round(ref.total * 10) / 10;
+        await build(sb, { target, check: !flags["no-check"], cache: !flags["no-cache"], qa: !flags["no-qa"] });
+      } else console.log(`next: dvk build ${f} --lang ${r.to.join(" | ")}   (add --duration ${Math.round(ref.total)} to fit the ${r.from} length, or run dvk translate --build)`);
+      return;
+    }
     case "qa": {
       if (pos[0] && /\.(mp4|mov|mkv|webm)$/i.test(pos[0])) {
         const r = await runQa({ video: path.resolve(pos[0]), lang: flags.lang || "en", strict: !!flags.strict });
@@ -217,7 +273,7 @@ async function main() {
         if (!r.ok) process.exit(1);
         return;
       }
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       const r = await runQa({ dir: outDir(sb, { target: sb.length }), config: sb.qa || {}, strict: !!flags.strict || sb.qa?.strict });
       if (!r.ok) process.exit(1);
       return;
@@ -225,7 +281,7 @@ async function main() {
     case "cache": {
       const clean = pos[0] === "clean";
       if (clean) pos.shift();
-      const sb = load(pos[0], flags.lang);
+      const sb = await load(pos[0], flags.lang);
       if (clean) {
         const removed = cleanCache(sb.baseDir, { all: !!flags.all });
         if (!removed.length) console.log("cache is already empty");
@@ -260,6 +316,6 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e instanceof StoryboardError ? `storyboard error: ${e.message}` : e.stack || e.message);
+  console.error(e instanceof StoryboardError ? `storyboard error: ${e.message}` : e instanceof TranslateError ? `translate: ${e.message}` : e.stack || e.message);
   process.exit(1);
 });
