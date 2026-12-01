@@ -23,6 +23,7 @@ import { estimateTimeline } from "../src/review.mjs";
 import YAML from "yaml";
 import { clean } from "../src/clean.mjs";
 import { learnStyle } from "../src/stylelearn.mjs";
+import { serve as serveMcp } from "../src/mcp.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -71,6 +72,8 @@ usage:
   dvk check --dry-run [storyboard]    pre-flight: run browser actions fast, report missing selectors,
                                       failed navigations and console errors (build runs this first)
   dvk validate [storyboard]           parse + print scene summary, no rendering
+  dvk mcp                             MCP server on stdio (tools: init_from, plan, review, check, build, qa, list_styles,
+                                      translate).  claude mcp add dvk -- npx -y github:sysilion/demo-video-kit mcp
   dvk voices [edge|say] [--lang ko]   list TTS voices
   dvk doctor                          check external tools
 
@@ -231,6 +234,10 @@ async function main() {
       const dir = path.join(outDir(sb, { target: sb.length }), "review");
       const r = await review(sb, { scenes, dir, startServers, captureTerminal });
       if (r.problems.length) process.exit(1);
+      return;
+    }
+    case "mcp": {
+      await serveMcp();
       return;
     }
     case "style": {
