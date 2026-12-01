@@ -1,5 +1,6 @@
 ---
 name: demo-video
+license: MIT
 description: Make a narrated product demo, intro or promo video from a product, repo or URL with demo-video-kit (dvk). It writes a YAML storyboard covering title cards, a real browser session, terminal output, code and images; picks free neural TTS voices (Korean included), a style and a target length; then builds, checks and iterates. Use when asked for "데모 영상 만들어", "소개 영상", "홍보 영상", "튜토리얼 영상", "쇼츠 만들어", "demo video", "promo video", "product walkthrough video", "intro video", "explainer video", or a 30-second or 60-second cut.
 ---
 
