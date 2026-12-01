@@ -29,7 +29,7 @@ npm run example                   # writes examples/self-contained/out/
 | path | what is there |
 |---|---|
 | `bin/dvk.mjs` | the CLI: argument parsing and one `case` per command |
-| `src/` | the pipeline: storyboard parsing, timing and planning, TTS, recording, composition, QA, and the optional tools (translate, clean, style learn, studio, MCP, publish) |
+| `src/` | the pipeline: storyboard parsing, timing and planning, TTS, recording, composition, QA, and the optional tools (translate, clean, style learn, studio, MCP, publish); the README's "Source layout" table goes module by module |
 | `src/stage/` | the page that renders card, code, terminal, image, diagram and punchline scenes, and the overlay injected into browser scenes |
 | `templates/` | what `dvk init` copies |
 | `examples/` | storyboards the render workflow builds on every push |

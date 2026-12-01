@@ -6,6 +6,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-02
+
 ### Added
 
 - The package is published to npm as `demo-video-kit`: `npm install -g demo-video-kit`. Installing runs no scripts.
@@ -18,7 +20,13 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 - The skill moved from `skill/` to `skills/demo-video/`. `skill/` remains as a symlink.
 - Translation requests are retried when Gemini is briefly overloaded.
-- The render workflow retries apt and the browser install.
+- The render workflow retries apt and the browser install, and also runs when `src/`, `bin/`, `test/` or `package.json` change.
+- Internal tidy-up with no change in behaviour: `src/build.mjs` is split into `output`, `servers`, `terminal`, `narrate`, `fit` and `verify` modules (it still exports the same names), the Gemini request lives in `src/gemini.mjs`, and repeated helpers are shared. See [docs/CLEANUP.md](docs/CLEANUP.md).
+
+### Fixed
+
+- The static server behind `serve:` could answer a request such as `/..%2fsite-private/key.txt` from a folder next to the served one whose name starts the same way. It now answers 403.
+- A malformed percent escape in a URL no longer stops the static server (and the build with it); it answers 400.
 
 ## [0.3.0] - 2026-12-01
 
@@ -89,7 +97,8 @@ The first version: a YAML storyboard goes in, a narrated MP4 comes out.
 - Captions shrink to fit the safe width.
 - The narration mix pad is bounded, so ffmpeg always terminates.
 
-[Unreleased]: https://github.com/sysilion/demo-video-kit/compare/v0.3.0...HEAD
+[Unreleased]: https://github.com/sysilion/demo-video-kit/compare/v0.3.1...HEAD
+[0.3.1]: https://github.com/sysilion/demo-video-kit/compare/v0.3.0...v0.3.1
 [0.3.0]: https://github.com/sysilion/demo-video-kit/compare/v0.2.0...v0.3.0
 [0.2.0]: https://github.com/sysilion/demo-video-kit/compare/v0.1.0...v0.2.0
 [0.1.0]: https://github.com/sysilion/demo-video-kit/releases/tag/v0.1.0
