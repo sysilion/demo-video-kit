@@ -85,7 +85,7 @@ scenes:
     title: 🔎 log-detective
     subtitle:
       en: Ask your logs **why things broke**, in plain English or Korean. A personal SRE agent that lives on a *Fly.io Sprite*.
-      ko: 로그에게 **왜 고장 났는지** 물어보세요. 영어로도, 한국어로도. *Fly.io Sprite*에 사는 개인 SRE 에이전트.
+      ko: 로그에게 **왜 고장 났는지** 물어보세요. *Fly.io Sprite*에 사는 개인 SRE 에이전트.
     narration:
       en: "Meet log-detective: a personal SRE agent that lives on a Fly.io Sprite."
       ko: "log-detective를 소개합니다. Fly.io Sprite 위에서 동작하는 개인 SRE 에이전트입니다."
