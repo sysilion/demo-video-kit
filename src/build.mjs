@@ -21,6 +21,7 @@ import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.m
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
 import { runQa } from "./qa.mjs";
+import { alignCuts, analyzeBeats, beatGrid, nearest, snapToBeat } from "./beats.mjs";
 import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
@@ -224,9 +225,21 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
   const app = useCache ? appFingerprint(sb) : null;
   const cstats = { enabled: useCache, hits: 0, misses: 0, saved: 0, reused: [], recorded: [], uncacheable: [] };
 
+  const warn = (m) => log(`   ! ${m}`);
+  // beat sync: the beats of the user's music file; cuts are nudged onto them after recording
+  let beat = null;
+  const bs = !isPreview && sb.music?.beatSync;
+  if (bs) {
+    try {
+      const a = analyzeBeats(sb.music.file, { cacheDir: path.join(sb.baseDir, ".dvk-cache", "beats"), meter: bs.meter });
+      if (a.beats.length >= 4) { beat = { ...bs, analysis: a, grid: beatGrid(a, 3600) }; log(`   music: ${a.bpm} BPM, ${a.beats.length} beats in ${a.duration.toFixed(1)}s (${a.engine}); cuts snap to the beat within ±${Math.round(bs.window * 1000)} ms`); }
+      else warn(`beat sync: no steady beat found in ${path.basename(sb.music.file)}; cuts stay where they are`);
+    } catch (e) { warn(`beat sync skipped: ${e.message.split("\n")[0]}`); }
+  }
+  const xOf = (s) => (s.transition.type === "none" ? 1 / sb.video.fps : s.transition.duration);
+  const slackOf = (r) => Math.max(0, r.duration - Math.max(r.audio ?? 0, r.actionsEnd ?? 0) - 0.15);
   const srv = await startServers(sb, log);
   const browser = await launchBrowser();
-  const warn = (m) => log(`   ! ${m}`);
   try {
     let plan_ = null, sbp = sb, run_ = null, corr = {};
     for (let pass = 1; pass <= (target ? 2 : 1); pass++) {
@@ -241,8 +254,16 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       log(`3/6 recording ${use.length} scene(s)${pass > 1 ? " (pass 2, re-fitted with measured timings)" : ""}`);
       const recs = {};
       let elapsed = 0;   // running time, so a ticker keeps scrolling across cuts
-      for (const s of use) {
+      const recScene = {}, cutsSoFar = [];
+      for (const s0 of use) {
+        let s = s0;
         const n = narr[s.id];
+        // pops near a downbeat land on it (the scene's start on the final timeline is known while recording)
+        if (beat?.pops && s.pops?.length) s = { ...s, pops: s.pops.map((p) => {
+          const at = popTime(p, n.cues), snapped = snapToBeat(elapsed + at, beat.grid.downbeats, beat.window);
+          return snapped === elapsed + at ? p : { ...p, cue: undefined, delay: undefined, at: round(Math.max(0, snapped - elapsed)), onBeat: true };
+        }) };
+        recScene[s.id] = s;
         const useVhs = s.type === "terminal" && (s.vhs ?? (sb.terminal?.engine === "vhs")) && s.vhs !== false;
         if (useVhs && !hasVhs()) warn(`${s.id}: vhs not installed (brew install vhs); using the HTML terminal`);
         const key = scache && sceneCacheable(s, sb, app) ? sceneKey(s, sbp, { cues: n.cues, audio: n.audio, termSteps: term[s.id], app, offset: elapsed,
@@ -310,9 +331,14 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
         const r = recs[s.id];
         if (!hit) { r.key = key; r.recSecs = (Date.now() - tRec) / 1000; }
         elapsed += r.duration - (s.transition.type === "none" ? 0 : s.transition.duration);
+        if (beat && !target) {   // the cut out of this scene will be nudged onto a beat: later scenes start that much later/earlier
+          cutsSoFar.push({ duration: r.duration, x: xOf(s), slack: slackOf(r) });
+          elapsed += alignCuts([...cutsSoFar, { duration: 0 }], beat.grid.beats, beat).deltas[cutsSoFar.length - 1];
+        }
         if (n.audio > r.duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${r.duration}s)`);
         log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s${hit ? "  (cached)" : ""}${r.recorder ? `  (${r.recorder})` : ""}`);
       }
+      use = use.map((s) => recScene[s.id] ?? s);
       if (skipped.length) use = use.filter((s) => recs[s.id]);
       if (!use.length) throw new Error("nothing was recorded");
       run_ = { use, narr, voice, recs };
@@ -344,6 +370,14 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
         const w = scenes.reduce((n, s) => n + (s.priority ?? 5), 0);
         for (const s of scenes) pads[s.id] = short * (s.priority ?? 5) / w;
       }
+    }
+    let beatInfo = null;
+    if (beat) {
+      const al = alignCuts(scenes.map((s, i) => ({ duration: durations[i] + pads[s.id], x: xOf(s), slack: slackOf(recs[s.id]) + pads[s.id] })), beat.grid.beats, beat);
+      scenes.forEach((s, i) => { pads[s.id] += al.deltas[i]; });
+      beatInfo = { bpm: beat.analysis.bpm, engine: beat.analysis.engine, window: beat.window, cuts: al.cuts, aligned: al.aligned,
+        maxShift: round(Math.max(0, ...al.shifts.filter((x) => x != null).map(Math.abs))) };
+      log(`   beat sync: ${al.aligned}/${al.cuts} cuts moved onto a beat (largest shift ${Math.round(beatInfo.maxShift * 1000)} ms)`);
     }
     const tRecorded = Date.now();
 
@@ -379,7 +413,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       const r = recs[s.id];
       const pad = pads[s.id];
       if (r.cachedSeg) {
-        if (pad > 0.01) await padSegment(r.cachedSeg, seg, { pad, fps, fast, duration: r.duration });
+        if (Math.abs(pad) > 0.01) await padSegment(r.cachedSeg, seg, { pad, fps, fast, duration: r.duration });
         else fs.copyFileSync(r.cachedSeg, seg);
         // recordings run one after another, encodes run side by side: skipping them saves the sum of the first and the longest of the second
         cstats.hits++; cstats.saved += r.recCost ?? r.cost ?? 0; cstats.encSaved = Math.max(cstats.encSaved ?? 0, r.encCost ?? 0); cstats.reused.push(s.id);
@@ -387,7 +421,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       }
       // cacheable scenes are encoded without the pad (the pad depends on the other scenes), then padded
       const tEnc = Date.now();
-      const split = r.key && pad > 0.01;
+      const split = r.key && Math.abs(pad) > 0.01;
       const raw = split ? path.join(work, `seg-${s.id}.raw.mp4`) : seg;
       const p = split ? 0 : pad;
       if (r.clip) await encodeClip({ ...s, src: r.clip, start: r.clipStart ?? 0 }, raw, { ...base, duration: r.duration, fast, pad: p });
@@ -411,6 +445,8 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     const lines = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ wav: c.wav, at: tl.starts[i] + c.start })));
     // synthesized sound effects (transitions, pops, punchlines) when the style asks for them
     const sfx = sfxEvents(scenes, tl.starts, Object.fromEntries(scenes.map((s) => [s.id, narr[s.id].cues])), sb.sfx, popTime);
+    // downbeat emphasis: a pop that lands on a downbeat sounds a little louder
+    if (beat?.pops) for (const e of sfx) { const b = e.name === "pop" ? nearest(beat.grid.downbeats, e.at) : null; if (b != null && Math.abs(b - e.at) <= 0.06) e.volume = round((e.volume ?? 1) * 1.4); }
     for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume, sfx: e.name });
     if (sfx.length) log(`   sound effects: ${sfx.length} (${[...new Set(sfx.map((e) => e.name))].join(", ")})`);
     const audio = path.join(work, "audio.m4a.wav");
@@ -538,7 +574,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
         narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant,
         ...(recs[s.id].idle ? { idle: { saved: recs[s.id].idle.saved, spans: recs[s.id].idle.spans.length } } : {}) })),
-      chapters: chs, files: outputs.files, safeZones: safety,
+      chapters: chs, files: outputs.files, safeZones: safety, ...(beatInfo ? { beats: beatInfo } : {}),
     };
     if (target) {
       const off = (total - target) / target;

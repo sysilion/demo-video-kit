@@ -32,7 +32,8 @@ export async function encodeFrames(concat, out, { width, height, fps, duration, 
 
 // Freeze the last frame of an already encoded segment for `pad` seconds (cached segments are stored unpadded).
 export async function padSegment(src, out, { pad, fps, fast, duration }) {
-  await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-vf", `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)},format=yuv420p`,
+  // a negative pad trims the closing hold (beat sync may pull a cut earlier)
+  await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-vf", `${pad > 0 ? `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)},` : ""}format=yuv420p`,
     "-t", (duration + pad).toFixed(3), ...X264(fast), "-r", String(fps), "-an", out]);
   return out;
 }
