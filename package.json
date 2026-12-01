@@ -1,11 +1,11 @@
 {
   "name": "demo-video-kit",
-  "version": "0.1.0",
-  "description": "Scripted product demo videos from a YAML storyboard: browser recording, free neural TTS narration, captions, ffmpeg.",
+  "version": "0.2.0",
+  "description": "Scripted product demo videos from a YAML storyboard: browser and macOS app recording, free neural TTS narration, word-level captions, editable timelines, ffmpeg.",
   "type": "module",
   "bin": { "dvk": "bin/dvk.mjs" },
   "scripts": {
-    "test": "node --test test/",
+    "test": "node --test test/*.test.mjs",
     "example": "node bin/dvk.mjs build examples/self-contained/storyboard.yaml"
   },
   "engines": { "node": ">=20" },
