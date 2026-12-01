@@ -1,192 +1,39 @@
 // The pipeline: narration first, then record each scene to fit it, then assemble.
 import fs from "node:fs";
-import http from "node:http";
 import path from "node:path";
-import { buildCues, chapters as makeChapters, placeCues, timeline, round } from "./timing.mjs";
-import { estimateActions, plan } from "./planner.mjs";
-import { addShortVariants } from "./shorten.mjs";
-import { pronounce } from "./storyboard.mjs";
-import { runSetup } from "./setup.mjs";
-import { hasVhs, renderVhs } from "./vhs.mjs";
-import { synthAll } from "./tts/index.mjs";
-import { launchBrowser, popTime, preflightScene, recordScene } from "./record.mjs";
-import { ensureSfx, sfxEvents } from "./sfx.mjs";
-import { canvasColor } from "./styles.mjs";
+import { alignCuts, analyzeBeats, beatGrid, nearest, snapToBeat } from "./beats.mjs";
+import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
+import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./captions.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
   padSegment, renderCaptionPNGs, renderFormat, renderWordCaptions, thumbnail } from "./compose.mjs";
-import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./captions.mjs";
-import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
-import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
-import { cachePath, firstLine, firstMp4, fmtClock, mkdirp, probeDuration, readJson, sh } from "./util.mjs";
-import { exportTimeline } from "./export.mjs";
-import { runQa } from "./qa.mjs";
-import { atRate, lineKey, prepareRecorded } from "./voice.mjs";
-import { alignCuts, analyzeBeats, beatGrid, nearest, snapToBeat } from "./beats.mjs";
-import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
-import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
-  SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
+import { exportTimeline } from "./export.mjs";
+import { applyPlan, planFit, printPlan } from "./fit.mjs";
+import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
+import { narrate } from "./narrate.mjs";
+import { outDir, printTable } from "./output.mjs";
+import { runQa } from "./qa.mjs";
+import { launchBrowser, popTime, recordScene } from "./record.mjs";
+import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
+import { startServers } from "./servers.mjs";
+import { ensureSfx, sfxEvents } from "./sfx.mjs";
+import { addShortVariants } from "./shorten.mjs";
+import { pronounce } from "./storyboard.mjs";
+import { canvasColor } from "./styles.mjs";
+import { captureTerminal } from "./terminal.mjs";
+import { chapters as makeChapters, placeCues, round, timeline } from "./timing.mjs";
+import { cachePath, firstLine, firstMp4, fmtClock, mkdirp, probeDuration, readJson } from "./util.mjs";
+import { runCheck } from "./verify.mjs";
+import { hasVhs, renderVhs } from "./vhs.mjs";
+import { prepareRecorded } from "./voice.mjs";
 
-// out/<name>/<lang>[-<style>][-<N>s]/
-export function outDir(sb, { preview, target } = {}) {
-  const tag = [sb.lang, sb.style, target ? `${target}s` : null].filter(Boolean).join("-");
-  return path.join(sb.outputs.dir, sb.name, preview ? `preview-${tag}` : tag);
-}
-
-const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
-  ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".ico": "image/x-icon" };
-
-// Static file server for `serve: ./site` → {{base}} in URLs.
-export function serveStatic(dir) {
-  return new Promise((resolve) => {
-    const srv = http.createServer((req, res) => {
-      let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
-      let f = path.join(dir, p);
-      if (!f.startsWith(dir)) { res.writeHead(403).end(); return; }
-      if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, "index.html");
-      if (!fs.existsSync(f)) { res.writeHead(404).end("not found"); return; }
-      res.writeHead(200, { "content-type": MIME[path.extname(f)] || "application/octet-stream" });
-      fs.createReadStream(f).pipe(res);
-    });
-    srv.listen(0, "127.0.0.1", () => resolve({ url: `http://127.0.0.1:${srv.address().port}`, close: () => srv.close() }));
-  });
-}
-
-// setup: steps (services, seeds) + legacy `server:` + static `serve:`; returns URL resolver and closer.
-export async function startServers(sb, log) {
-  const closers = [];
-  let base = sb.baseUrl;
-  if (sb.serve) {
-    const s = await serveStatic(sb.serve);
-    closers.push(s.close);
-    base = base || s.url;
-    log(`   serving ${path.relative(process.cwd(), sb.serve) || "."} at ${s.url}`);
-  }
-  const steps = [...(sb.server?.command ? [{ kind: "start", start: sb.server.command, cwd: sb.server.cwd, env: sb.server.env,
-    wait: sb.server.ready || sb.server.url, timeout: sb.server.timeout, name: "server" }] : []), ...(sb.setup || [])];
-  if (steps.length || sb.teardown?.length) {
-    try {
-      const st = await runSetup(steps, sb.teardown, { cwd: sb.baseDir, env: sb.env, log });
-      closers.push(st.close);
-    } catch (e) { for (const c of closers) await c(); throw e; }
-  }
-  if (sb.server?.url) base = base || sb.server.url;
-  const resolveUrl = (u) => String(u).replaceAll("{{base}}", base || "").replace(/^\/(?!\/)/, base ? base + "/" : "/");
-  return { resolveUrl, base, close: async () => { for (const c of closers.reverse()) await c(); } };
-}
-
-// Terminal steps with `run: true` execute for real (before recording) so the video shows true output.
-export function captureTerminal(scene, sb) {
-  const mask = [...(sb.mask || []), ...(scene.mask || [])].map((m) => new RegExp(m, "g"));
-  return scene.steps.map((st) => {
-    let out = st.output ?? "";
-    if (st.run && st.cmd) {
-      try {
-        out = sh("sh", ["-c", st.exec || st.cmd], { cwd: st.cwd || sb.baseDir, env: { ...process.env, ...(st.env || {}), FORCE_COLOR: "0", NO_COLOR: "1" } });
-      } catch (e) {
-        if (!st.allowFail) throw new Error(`terminal step failed: ${st.cmd}\n${e.message}`);
-        out = e.message.split("\n").slice(1).join("\n");
-      }
-    }
-    out = String(out).replace(/\x1b\[[0-9;]*[A-Za-z]/g, "").replace(/\s+$/, "");
-    for (const re of mask) out = out.replace(re, "••••••");
-    let lines = out ? out.split("\n") : [];
-    if (st.maxLines && lines.length > st.maxLines) lines = [...lines.slice(0, st.maxLines), "…"];
-    return { ...st, lines };
-  });
-}
-
-// Lines spoken by the user (voice: recorded) come from their recording; the rest is synthesized.
-// One synthAll call covers every TTS line, so a fallback voice applies to the whole video.
-export async function speak(sb, pairs, recorded, opts = {}) {
-  const res = new Array(pairs.length), tts = [];
-  for (let i = 0; i < pairs.length; i++) {
-    const hit = recorded?.get(lineKey(pairs[i].scene.id, pairs[i].line.text));
-    if (hit) res[i] = await atRate(hit, sb.voice.planRate ?? 1);
-    else tts.push(i);
-  }
-  let voice = sb.voice;
-  if (tts.length) {
-    const r = await synthAll(tts.map((i) => pairs[i].line.say), sb.voice, cachePath(sb.baseDir, "tts"), opts);
-    tts.forEach((i, k) => { res[i] = r.results[k]; });
-    voice = r.voice;
-  }
-  return { results: res, voice, recorded: pairs.length - tts.length, synthesized: tts.length };
-}
-
-// Synthesize the chosen lines (at the planned rate) and lay out cues per scene.
-async function narrate(sb, scenes, log, work, recorded) {
-  const pairs = scenes.flatMap((s) => s.lines.map((line) => ({ scene: s, line })));
-  const own = recorded ? pairs.filter((p) => recorded.has(lineKey(p.scene.id, p.line.text))).length : 0;
-  log(`2/6 narration: ${pairs.length} lines${own ? `, ${own} in your recorded voice${own < pairs.length ? `, ${pairs.length - own}` : ""}` : ""}${own < pairs.length ? ` via ${sb.voice.backend} (${sb.voice.voice}${sb.voice.rate !== 1 ? `, rate ×${sb.voice.rate.toFixed(2)}` : ""})` : ""}`);
-  const { results, voice } = await speak(sb, pairs, recorded, {
-    onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${firstLine(e)}); falling back to ${fb.backend} (${fb.voice})`),
-  });
-  if (voice.backend === "mock" && own < pairs.length) log("   ! narration is a silent placeholder (mock TTS): timing and captions are estimated");
-  let k = 0;
-  const narr = {};
-  for (const s of scenes) {
-    const r = results.slice(k, k + s.lines.length); k += s.lines.length;
-    const { cues, audio } = buildCues(r.map((x) => x.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
-    narr[s.id] = { audio, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption, said: s.lines[i].say, wav: r[i].wav, words: r[i].words })) };
-  }
-  fs.writeFileSync(path.join(work, "narration.json"), JSON.stringify({ voice, narr }, null, 2));
-  return { narr, voice: { ...voice, recordedLines: own, ttsLines: pairs.length - own } };
-}
-
-// --- length fitting ----------------------------------------------------------------------
-// Synthesizes every narration variant at the base rate (cached), estimates action time and
-// runs the planner. `corr` carries measured/estimated ratios from a previous recording pass.
-export async function planFit(sb, scenes, target, { log = () => {}, corr = {}, recorded } = {}) {
-  const est = [];
-  for (const s of scenes) {
-    const vars = s.variants || { medium: s.lines };
-    const audio = {}, cueStarts = {};
-    for (const [v, lines] of Object.entries(vars)) {
-      const { results } = await speak(sb, lines.map((line) => ({ scene: s, line })), recorded);
-      const { cues, audio: a } = buildCues(results.map((r) => r.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
-      audio[v] = a * (corr[s.id]?.audio ?? 1);
-      cueStarts[v] = cues.map((c) => c.start);
-    }
-    let fixedClip = null;
-    if (s.type === "video" && s.duration === "clip") fixedClip = probeDuration(s.src) - (s.start || 0);
-    const c = corr[s.id]?.actions ?? 1;
-    est.push({
-      id: s.id, priority: s.priority, required: s.required, min: s.min, max: s.max,
-      fixed: typeof s.duration === "number" ? s.duration : fixedClip,
-      hold: s.hold ?? sb.timing.hold,
-      transition: s.transition.type === "none" ? 0 : s.transition.duration,
-      audio,
-      actionsFor: (v, rate, pauseScale) => c * estimateActions(s, (cueStarts[v] || []).map((t) => t / rate),
-        { pauseScale, cursorSpeed: s.cursor?.speed ?? 1 }).total,
-    });
-  }
-  const opts = { ...(sb.lengthOpts.rate ? { rate: sb.lengthOpts.rate } : {}), ...(sb.lengthOpts.tolerance ? { tolerance: sb.lengthOpts.tolerance } : {}) };
-  return plan(est, target, opts);
-}
-
-export function applyPlan(sb, scenes, p) {
-  const keep = scenes.filter((s) => p.scenes.find((x) => x.id === s.id)?.included);
-  const out = keep.map((s) => {
-    const ps = p.scenes.find((x) => x.id === s.id);
-    const lines = s.variants?.[ps.variant] ?? s.lines;
-    return { ...s, lines, variant: ps.variant, hold: ps.hold - ps.extra, pauseScale: p.pauseScale,
-      transition: { ...s.transition, duration: s.transition.duration * p.transScale }, plannedExtra: ps.extra };
-  });
-  return { scenes: out, sb: { ...sb, voice: { ...sb.voice, rate: sb.voice.rate * p.rate, planRate: p.rate } } };
-}
-
-export function printPlan(p, log = console.log) {
-  log(`\n  plan for ${p.target}s → ${p.total.toFixed(1)}s ${p.within ? "✓" : "✗"} (±${Math.round(p.tolerance * 100)}%)  ` +
-    `rate ×${p.rate.toFixed(2)}  holds ×${p.holdScale.toFixed(2)}  pauses ×${p.pauseScale.toFixed(2)}  transitions ×${p.transScale.toFixed(2)}`);
-  log("  scene          prio  variant  narration  hold   duration");
-  for (const s of p.scenes) {
-    log(`  ${s.id.padEnd(14)} ${String(s.priority).padStart(4)}${s.required ? "!" : " "} ${s.included ? (s.variant || "-").padEnd(7) : "dropped"}` +
-      (s.included ? `  ${s.narration.toFixed(1).padStart(8)}s ${s.hold.toFixed(1).padStart(5)}s ${s.duration.toFixed(1).padStart(8)}s` : ""));
-  }
-  for (const n of p.notes) log(`  · ${n}`);
-  log("");
-}
+// The pieces around build() live in their own modules; these names stay importable from here.
+export { outDir, printTable } from "./output.mjs";
+export { serveStatic, startServers } from "./servers.mjs";
+export { captureTerminal } from "./terminal.mjs";
+export { speak } from "./narrate.mjs";
+export { applyPlan, planFit, printPlan } from "./fit.mjs";
+export { preflight, preflightDesktop, runCheck } from "./verify.mjs";
 
 // Desktop scenes can only be recorded on a Mac with a screen. Elsewhere (CI, Linux) each one is
 // replaced by its `fallback:` (a card, a clip, a still) or dropped, and the build carries on.
@@ -657,101 +504,3 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
 }
 
 const clampRatio = (x) => Math.min(3, Math.max(0.5, x));
-
-export function printTable(report, log = console.log) {
-  log("\n  scene          type      start   narration  actions  duration");
-  for (const s of report.scenes) {
-    log(`  ${s.id.padEnd(14)} ${s.type.padEnd(8)} ${fmtClock(s.start).padStart(6)}  ${s.narration.toFixed(1).padStart(8)}s ${s.actions.toFixed(1).padStart(7)}s ${s.duration.toFixed(1).padStart(8)}s`);
-  }
-  log(`  ${"total".padEnd(14)} ${"".padEnd(8)} ${"".padStart(6)}  ${"".padStart(9)} ${"".padStart(8)} ${report.total.toFixed(1).padStart(8)}s\n`);
-}
-
-// Runs against an existing build directory (report.json + texts.json + the mp4).
-export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } = {}) {
-  const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8"));
-  const texts = JSON.parse(fs.readFileSync(path.join(dir, "work", "texts.json"), "utf8"));
-  const cfg = sb.check;
-  const sources = [];
-  for (const [scene, t] of Object.entries(texts)) {
-    sources.push({ kind: "dom", scene, where: `${scene} (page text)`, text: t.dom });
-    sources.push({ kind: "narration", scene, where: `${scene} (narration)`, text: t.narration });
-    sources.push({ kind: "captions", scene, where: `${scene} (captions)`, text: t.captions });
-    if (t.terminal) sources.push({ kind: "dom", scene, where: `${scene} (terminal output)`, text: t.terminal });
-  }
-  const video = report.files[masterAspect(sb.video)] || firstMp4(report.files);
-  const useOcr = ocr ?? cfg.ocr;
-  let ocrInfo = "off";
-  if (useOcr !== false && video) {
-    log(`check: OCR every ${cfg.sampleEvery}s of ${path.basename(video)}`);
-    const r = await ocrVideo(video, { every: cfg.sampleEvery, lang: sb.lang, workDir: path.join(dir, "work"),
-      scenes: report.scenes, starts: report.scenes.map((s) => s.start) });
-    if (r.skipped) { ocrInfo = r.skipped; if (useOcr === true) throw new Error(r.skipped); }
-    else {
-      ocrInfo = `${r.frames.length} frames, tesseract ${r.langs.join("+")}` + (r.missingLangs.length ? ` (missing: ${r.missingLangs.join(",")}; brew install tesseract-lang)` : "");
-      for (const f of r.frames) sources.push({ kind: "ocr", scene: f.scene, where: `${f.scene} @${fmtClock(f.t)} (OCR)`, text: f.text });
-    }
-  }
-  const forbidden = findForbidden(sources, { forbid: cfg.forbid || [], secrets: cfg.secrets !== false });
-  const expected = [
-    ...(cfg.expect || []).map((e) => (typeof e === "string" ? { text: e } : e)),
-    ...sb.scenes.flatMap((s) => (s.expect || []).map((e) => ({ text: e, scene: s.id }))),
-  ].filter((e) => !e.scene || texts[e.scene]);
-  const missing = findMissing(sources, expected);
-  const problems = [
-    ...(report.safeZones || []).map((z) => `SAFE ZONE ${z.format} ${z.platform} "${z.zone}": ${z.kind}${z.text ? ` "${z.text}"` : ""}` +
-      `${z.scene ? ` in scene ${z.scene}` : ""} @${fmtClock(z.t)}`),
-    ...forbidden.map((h) => `FORBIDDEN ${h.rule}: "${h.match}" in ${h.where}`),
-    ...missing.map((m) => `MISSING expected text "${m.text}"${m.scene ? ` in scene ${m.scene}` : ""}`),
-  ];
-  log(`check: ${sources.length} text sources (OCR: ${ocrInfo}), ${expected.length} expectations`);
-  for (const p of problems) log(`  ✗ ${p}`);
-  if (!problems.length) log("  ✓ no forbidden strings, all expected text found");
-  printTable(report, log);
-  return { ok: !problems.length, problems, ocr: ocrInfo };
-}
-
-// Desktop scenes in the dry run: on a Mac that can record, the app must exist. Elsewhere they are skipped anyway.
-export function preflightDesktop(scenes, { support = desktopSupport(), run = sh } = {}) {
-  if (!support.ok) return [];
-  const problems = [];
-  for (const s of scenes.filter((s) => s.type === "desktop")) {
-    try { run("osascript", ["-e", `id of application "${String(s.app).replace(/["\\]/g, "")}"`]); }
-    catch { problems.push({ scene: s.id, kind: "app", message: `application "${s.app}" not found` }); }
-  }
-  return problems;
-}
-
-// dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
-// With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
-export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false } = {}) {
-  const browserScenes = scenes.filter((s) => s.type === "browser");
-  const deskProblems = preflightDesktop(scenes);
-  for (const p of deskProblems) log(`  ✗ ${p.scene}: ${p.kind}: ${p.message}`);
-  if (!browserScenes.length) return { ok: !deskProblems.length, problems: deskProblems };
-  const pkey = preflightKey(sb, scenes);
-  if (cache && preflightPassed(sb, pkey)) {
-    log("preflight: unchanged since the last passing dry run, skipped (--no-cache to re-run)");
-    return { ok: true, problems: [], skipped: true };
-  }
-  const t0 = Date.now();
-  log(`preflight: ${browserScenes.length} browser scene(s), dry run`);
-  const srv = await startServers(sb, log);
-  const browser = await launchBrowser();
-  const problems = [...deskProblems];
-  try {
-    for (const s of browserScenes) {
-      const p = await preflightScene(browser, s, sb, { resolveUrl: srv.resolveUrl, timeout: (sb.check.preflightTimeout ?? 8) * 1000,
-        ignoreConsole: sb.check.ignoreConsole || [], ignoreRequests: sb.check.ignoreRequests || [] });
-      problems.push(...p);
-      log(`   ${p.length ? "✗" : "✓"} ${s.id}`);
-    }
-  } finally {
-    await browser.close().catch(() => {});
-    await srv.close();
-  }
-  for (const p of problems) {
-    log(`  ✗ ${p.scene}${p.step ? ` step ${p.step} (${p.verb}${p.selector ? ` ${p.selector}` : ""})` : ""}: ${p.kind}: ${p.message}`);
-  }
-  if (!problems.length) { log(`  ✓ preflight passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`); markPreflight(sb, pkey); }
-  return { ok: !problems.length, problems };
-}
