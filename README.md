@@ -1,5 +1,7 @@
 # demo-video-kit (`dvk`)
 
+**Docs and quick start: <https://sysilion.github.io/demo-video-kit/>** (한국어 · English)
+
 Scripted product demo videos from a YAML storyboard. You describe the scenes (title cards, a real browser session, a macOS app window, terminal output, code, images or clips) plus the narration. `dvk` synthesizes the narration first, records each scene to fit it, and renders a finished video with captions, transitions, music ducking, vertical and square cuts, a thumbnail, a GIF and chapters. It then checks the result for leaked secrets and for text that should have appeared. Every build ends with a quality report: loudness, caption reading speed, contrast, black or frozen frames, silence gaps.
 
 Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural voices via `edge-tts` (no key needed), macOS `say` as an offline fallback, and tesseract for OCR. Optional extras are free too: Gemini's free tier for translation and drafts, whisper (whisper.cpp or faster-whisper) for your own voice and for cleaning recordings, yt-dlp for learning a style from a URL, aubio for beat detection (a built-in detector is used without it).

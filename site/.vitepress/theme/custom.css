@@ -1,0 +1,101 @@
+:root {
+  --vp-font-family-base: 'Pretendard Variable', Pretendard, -apple-system, BlinkMacSystemFont, 'Apple SD Gothic Neo',
+    'Noto Sans KR', 'Malgun Gothic', 'Segoe UI', Roboto, sans-serif;
+  --vp-c-brand-1: #c2410c;
+  --vp-c-brand-2: #ea580c;
+  --vp-c-brand-3: #e8590c;
+  --vp-c-brand-soft: rgba(234, 88, 12, 0.14);
+  --vp-home-hero-name-color: transparent;
+  --vp-home-hero-name-background: linear-gradient(120deg, #e8590c 20%, #f59f00);
+}
+.dark {
+  --vp-c-brand-1: #ffa94d;
+  --vp-c-brand-2: #ff922b;
+  --vp-c-brand-3: #e8590c;
+}
+
+/* Korean breaks at word boundaries, not mid-word. */
+.vp-doc,
+.VPHero,
+.VPFeature {
+  word-break: keep-all;
+  overflow-wrap: anywhere;
+}
+.VPHero .text {
+  line-height: 1.25;
+}
+
+.dvk-hero-video {
+  max-width: 1008px;
+  margin: 0 auto 48px;
+  padding: 0 24px;
+}
+.dvk-hero-video video {
+  display: block;
+  width: 100%;
+  aspect-ratio: 16 / 9;
+  border-radius: 14px;
+  background: #111;
+  box-shadow: 0 18px 50px rgba(0, 0, 0, 0.22);
+}
+.dvk-hero-video p {
+  margin-top: 12px;
+  text-align: center;
+  font-size: 13px;
+  color: var(--vp-c-text-2);
+}
+
+.dvk-gallery {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+  gap: 16px;
+  margin: 24px 0;
+}
+.dvk-card {
+  margin: 0;
+  border: 1px solid var(--vp-c-divider);
+  border-radius: 12px;
+  overflow: hidden;
+  background: var(--vp-c-bg-soft);
+}
+.dvk-clip {
+  aspect-ratio: 16 / 9;
+  background: #111;
+  display: flex;
+  justify-content: center;
+}
+.dvk-clip video {
+  height: 100%;
+  width: 100%;
+  object-fit: cover;
+}
+.dvk-card.vertical .dvk-clip video {
+  width: auto;
+  object-fit: contain;
+}
+.dvk-card figcaption {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px 12px;
+  font-size: 13px;
+  line-height: 1.45;
+  color: var(--vp-c-text-2);
+}
+.dvk-card figcaption code {
+  align-self: flex-start;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--vp-c-brand-1);
+}
+
+@media (max-width: 640px) {
+  .dvk-hero-video {
+    padding: 0 16px;
+    margin-bottom: 32px;
+  }
+  .dvk-gallery {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+}

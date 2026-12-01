@@ -1,0 +1,156 @@
+# The site's hero video: demo-video-kit introduced with demo-video-kit.
+#   dvk build site/media-src/intro.yaml --lang all
+title: { ko: demo-video-kit을 소개합니다, en: Meet demo-video-kit }
+name: dvk-intro
+style: dev-explainer-kr
+lang: ko
+languages: [ko, en]
+length: 30
+
+voice:
+  backend: edge
+  fallback: say
+
+serve: ../../examples/self-contained/site
+pronounce:
+  demo-video-kit: { ko: 데모 비디오 킷, en: demo video kit }
+  dvk: { ko: 디브이케이, en: D V K }
+  YAML: { ko: 야믈, en: yammel }
+outputs:
+  formats: [16x9]
+  gif: false
+  thumbnail: { scene: hook }
+check:
+  forbid: ["lorem ipsum"]
+
+scenes:
+  - id: hook
+    type: card
+    required: true
+    chapter: { ko: 소개, en: Intro }
+    kicker: demo-video-kit
+    title: { ko: "데모 영상, **YAML**로 만듭니다", en: "Demo videos, written in **YAML**" }
+    subtitle: { ko: "스토리보드 하나로 *녹화부터 자막까지*", en: "One storyboard, *from recording to captions*" }
+    narration:
+      short:
+        ko: demo-video-kit을 소개합니다.
+        en: Meet demo-video-kit.
+      medium:
+        ko: demo-video-kit을 소개합니다. 스토리보드 하나로 데모 영상을 만들어요.
+        en: Meet demo-video-kit. One storyboard file becomes a finished demo video.
+
+  - id: storyboard
+    type: code
+    priority: 7
+    chapter: { ko: 스토리보드, en: Storyboard }
+    title: storyboard.yaml
+    lang: yaml
+    code: |
+      title: Tasklet
+      style: clean
+      scenes:
+        - id: app
+          type: browser
+          url: "{{base}}/index.html"
+          narration: [할 일을 입력하고 추가를 누르세요.]
+          actions:
+            - click: "#q"
+            - type: 데모 영상 공개하기
+            - click: "#add"
+    focus:
+      - { lines: "7", cue: 0, mark: narration }
+      - { lines: "8-11", cue: 1, mark: actions }
+    pops:
+      - { text: { ko: 코드 0줄, en: no code }, cue: 1, pos: tr, delay: 0.8 }
+    narration:
+      ko: [장면마다 내레이션을 적고., 클릭과 입력을 순서대로 적으면 끝입니다.]
+      en: [Write the narration for each scene., "Then list the clicks and typing. That's it."]
+
+  - id: app
+    type: browser
+    priority: 9
+    required: true
+    chapter: { ko: 실제 녹화, en: Real recording }
+    url: "{{base}}/index.html"
+    zoomPage: 1.45
+    pops:
+      - { text: { ko: 진짜 브라우저, en: a real browser }, cue: 0, pos: tr, delay: 0.6 }
+      - { emoji: "🎯", text: { ko: 싱크 딱, en: in sync }, cue: 1, pos: br, delay: 0.8 }
+    narration:
+      short:
+        ko: [진짜 브라우저를 열어 그대로 녹화하고., 화면은 내레이션에 맞춰 움직입니다.]
+        en: [It records a real browser session., And the screen follows the narration.]
+      medium:
+        ko: [그러면 진짜 브라우저를 열어서 대본대로 녹화합니다., 내레이션을 먼저 만들기 때문에 화면이 말에 딱 맞아요.]
+        en: [Then it opens a real browser and records the script., "Narration is made first, so the screen lands on the words."]
+    actions:
+      - click: "#q"
+      - type: { ko: 데모 영상 공개하기, en: Ship the demo video }
+      - click: "#add"
+      - highlight: "#list li:first-child"
+        label: { ko: 새 항목, en: New }
+        key: true
+      - cue: 1
+      - clear
+      - click: "#list li:nth-child(2) .box"
+      - pause: 0.3
+      - click: "#list li:nth-child(3) .box"
+      - zoom: "#stats"
+        scale: 1.7
+      - pause: 1.0
+      - zoom: out
+
+  - id: pipeline
+    type: diagram
+    priority: 5
+    chapter: { ko: 동작 방식, en: How it works }
+    title: { ko: 한 번의 빌드에서, en: In one build }
+    nodes:
+      - { id: tts, icon: "🎙️", label: { ko: 내레이션, en: Narration }, sub: { ko: 무료 음성 합성, en: free neural voices }, cue: 0 }
+      - { id: rec, icon: "🎬", label: { ko: 녹화, en: Recording }, sub: { ko: 말 길이에 맞춤, en: fitted to the voice }, cue: 0, delay: 0.7 }
+      - { id: mix, icon: "✂️", label: { ko: 합성, en: Assembly }, sub: { ko: 자막 · 전환 · 음악, en: captions · cuts · music }, cue: 1 }
+      - { id: qa, icon: "✅", label: { ko: 검사, en: Checks }, sub: { ko: 비밀값 · 품질, en: secrets · quality }, cue: 1, delay: 0.7 }
+    edges:
+      - { from: tts, to: rec, cue: 0, delay: 0.7 }
+      - { from: rec, to: mix, cue: 1 }
+      - { from: mix, to: qa, cue: 1, delay: 0.7 }
+    narration:
+      ko: [음성을 합성하고 그 길이에 맞춰 녹화한 다음., 자막과 전환을 입히고 품질 검사까지 합니다.]
+      en: [It synthesizes the voice and records to fit it., "Then adds captions and cuts, and checks the result."]
+
+  - id: build
+    type: terminal
+    priority: 6
+    chapter: { ko: 빌드, en: Build }
+    title: zsh — my-demo
+    prompt: "~/my-demo $"
+    vhs: false
+    steps:
+      - cmd: dvk build --lang all
+        output: |
+          ✓ pre-flight   6 scenes, 0 problems
+          ✓ narration    ko · en
+          ✓ recorded     6 scenes
+          ✓ my-demo.mp4  1920×1080  0:30
+          ✓ my-demo-9x16.mp4 · .srt · .vtt · thumbnail.png
+          ✓ check passed · QA 100/100
+    pops:
+      - { text: { ko: 명령 하나, en: one command }, cue: 0, pos: tr, delay: 1.0 }
+    narration:
+      ko: 명령 하나로 영상과 자막, 세로 컷, 썸네일이 함께 나옵니다.
+      en: One command gives you the video, captions, a vertical cut and a thumbnail.
+
+  - id: outro
+    type: card
+    required: true
+    align: center
+    chapter: false
+    title: demo-video-kit
+    subtitle: { ko: "무료 · 오픈소스 · *5분 만에 첫 영상*", en: "Free · open source · *first video in 5 minutes*" }
+    narration:
+      short:
+        ko: 전부 무료입니다. 지금 시작해 보세요.
+        en: All of it is free. Start now.
+      medium:
+        ko: 전부 무료 도구입니다. 5분이면 첫 영상이 나와요. 지금 시작해 보세요.
+        en: Every tool it uses is free. Your first video takes five minutes. Start now.

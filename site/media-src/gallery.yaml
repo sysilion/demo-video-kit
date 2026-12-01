@@ -1,0 +1,56 @@
+# Source of the style gallery clips on the site home page.
+#   node ../scripts/render-media.mjs   (builds this once per style and cuts a short loop)
+title: Tasklet
+name: gallery
+lang: ko
+languages: [ko, en]
+voice:
+  backend: edge
+  fallback: say
+serve: ../../examples/self-contained/site
+outputs:                    # formats come from the style: 16x9, or 9x16 for shorts and meme-shorts
+  gif: false
+  timeline: false
+qa: false
+ticker:
+  ko: ["태스클릿 1.4: 모든 기기 동기화", "신규: 태그와 필터", "CLI: 주간 통계", "무료 오픈소스"]
+  en: ["Tasklet 1.4: sync across every device", "New: tags and filters", "CLI: weekly stats", "Free and open source"]
+
+scenes:
+  - id: intro
+    type: card
+    chapter: { ko: 소개, en: Intro }
+    kicker: { ko: 제품 데모, en: Product demo }
+    title: Tasklet
+    subtitle:
+      ko: 방해하지 않는 할 일 목록. **빠르고**, *가볍습니다*.
+      en: A to-do list that stays out of your way. **Fast** and *tiny*.
+    narration: { ko: 태스클릿을 소개합니다., en: Meet Tasklet. }
+
+  - id: app
+    type: browser
+    chapter: { ko: 할 일 추가, en: Add a task }
+    url: "{{base}}/index.html"
+    zoomPage: 1.45
+    pops:
+      - { text: { ko: 로딩 0초, en: 0s loading }, cue: 1, pos: tr }
+    narration:
+      ko: [할 일을 입력하고 추가를 누르세요., 목록 맨 위에 바로 추가됩니다., 체크하면 진행률이 바로 바뀌어요.]
+      en: ["Type a task, and press add.", It lands at the top of your list., Tick a box and the progress updates.]
+    actions:
+      - click: "#q"
+      - type: { ko: 데모 영상 공개하기, en: Ship the demo video }
+      - click: "#add"
+      - cue: 1
+      - highlight: "#list li:first-child"
+        label: { ko: 새 항목, en: New }
+      - pause: 0.8
+      - cue: 2
+      - clear
+      - click: "#list li:nth-child(2) .box"
+      - pause: 0.3
+      - click: "#list li:nth-child(3) .box"
+      - zoom: "#stats"
+        scale: 1.7
+      - pause: 1.2
+      - zoom: out
