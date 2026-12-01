@@ -37,7 +37,7 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `captions.words` | from style | word-level captions: `highlight` (current word lit, upcoming words dimmed), `pop` or `{mode: pop, max: 1–3}` (a few words at a time), `false`. Options: `{mode, max, color, background, dim: 0–1, scale}`. Timing: edge-tts word boundaries, estimated for other voices. `--word-captions highlight\|pop\|off` overrides it. `<name>.words.vtt` is always written |
 | `music` | | `{file, volume: 0.18, duck: true, ratio, threshold}` or just a path; bring your own track |
 | `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1, platforms: [tiktok, reels, shorts] or false}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, timeline: true / false / {otio, fcpxml}, dir}`; use `false` to skip one |
-| `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex]}` |
+| `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex], ignoreRequests: [regex]}` (the last two filter dry-run noise: console errors, failed third-party requests) |
 | `mask` | | regexes replaced with `••••••` in page text and terminal output |
 | `badge` | | small corner label on every scene |
 | `locale`, `timezone` | from lang | passed to the browser |

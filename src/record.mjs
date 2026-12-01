@@ -447,7 +447,7 @@ export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, te
  * Pre-flight: run every action of a browser scene headless and fast (no TTS, no capture,
  * no waits). Returns problems [{scene, step, verb, selector, kind, message}].
  */
-export async function preflightScene(browser, scene, sb, { resolveUrl, timeout = 8000, ignoreConsole = [] } = {}) {
+export async function preflightScene(browser, scene, sb, { resolveUrl, timeout = 8000, ignoreConsole = [], ignoreRequests = [] } = {}) {
   let opened;
   try { opened = await setupScene(browser, scene, sb, { resolveUrl, watch: true }); }
   catch (e) { return [{ scene: scene.id, kind: "navigation", message: e.message.split("\n")[0] }]; }
@@ -464,7 +464,8 @@ export async function preflightScene(browser, scene, sb, { resolveUrl, timeout =
   await sleep(300); // let late console errors arrive
   await ctx.close();
   const ign = ignoreConsole.map((r) => new RegExp(r, "i"));
-  return problems.filter((p) => !(p.kind === "console" && ign.some((r) => r.test(p.message))));
+  const ignReq = ignoreRequests.map((r) => new RegExp(r, "i"));   // third-party noise (analytics, ads) on real sites
+  return problems.filter((p) => !(p.kind === "console" && ign.some((r) => r.test(p.message))) && !(p.kind === "request" && ignReq.some((r) => r.test(p.message))));
 }
 
 function stepInfo(scene, step, extra) {

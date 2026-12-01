@@ -5,7 +5,7 @@ Scripted product demo videos from a YAML storyboard. You describe the scenes (ti
 Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural voices via `edge-tts` (no key needed), macOS `say` as an offline fallback, and tesseract for OCR.
 
 ```sh
-dvk init my-demo && cd my-demo
+dvk init my-demo && cd my-demo            # or: dvk init my-demo --from ../my-app   (or --from https://my.app)
 dvk check --dry-run        # run every browser action fast: missing selectors, bad navigations, console errors
 dvk review                 # contact sheet of key frames, cuts and short-form safe zones, in seconds
 dvk preview app            # fast half-resolution render of one scene
@@ -49,6 +49,17 @@ dvk doctor
 | `<name>.preview.gif` | looping preview of the main demo scene |
 | `<name>.chapters.txt` | YouTube chapter list |
 | `report.json` | per-scene start, narration, action and total durations, length fit, check result |
+
+## Drafting a storyboard from a repo or a URL
+
+`dvk init [dir] --from <repo path | URL>` writes a first draft so you start from something that already runs:
+
+- **From a repo** it reads the README (title, intro, features, commands, code), package metadata (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`), routes (Next.js/Nuxt/SvelteKit file routes, Express/Fastify/Flask/FastAPI and React Router declarations) and CLIs. A static page in the repo (`site/`, `public/`, `docs/`…) is served and crawled locally. For an app that needs a server, start it and add `--url http://localhost:3000`; the routes it found are crawled first. The repo is only read; the draft goes to `dir`.
+- **From a URL** it crawls a few same-origin pages with Playwright (`--pages 4`), collecting headings, buttons, links, inputs and a ranked list of selectors for each: `#id`, `data-testid`, `name`/`aria-label`/`placeholder`, `href`, stable classes, then a short structural path. Generated ids and CSS-module classes are skipped.
+
+The draft is a hook card, one to three flows (by `--duration`), and a CTA card, with narration in `--lang ko|en` and the chosen `--style`. On a local page the flow really types and clicks; on a remote site it only hovers, highlights and scrolls, so nothing is submitted to someone else's server. Narration comes from deterministic templates. With `--llm gemini` (or `DVK_LLM=gemini`; free tier, key from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`) Gemini rewrites the hook, the narration and the bullets from the collected facts; the line counts, URLs and selectors stay as collected, so the model cannot invent a step. Without a key, or if the call fails, the template text is kept.
+
+Before it finishes, `init --from` runs `dvk check --dry-run` on the draft. A selector that does not resolve is replaced by the element's next candidate; when none is left the step is marked `optional: true` and flagged in a comment at the top of the file and in the command output. Third-party requests that fail on a real site go to `check.ignoreRequests`. The exit code is non-zero if the dry run still fails.
 
 ## Word-highlighted captions
 

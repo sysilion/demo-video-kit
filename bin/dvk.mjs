@@ -4,7 +4,9 @@ import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
-import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, startServers } from "../src/build.mjs";
+import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, serveStatic, startServers } from "../src/build.mjs";
+import { initFrom } from "../src/draft.mjs";
+import { launchBrowser } from "../src/record.mjs";
 import { review } from "../src/review.mjs";
 import { parseLength } from "../src/planner.mjs";
 import { PRESETS } from "../src/styles.mjs";
@@ -19,6 +21,9 @@ const USAGE = `dvk — scripted demo videos from a storyboard
 
 usage:
   dvk init [dir] [--lang ko] [--style clean]   scaffold a storyboard + local demo page
+  dvk init [dir] --from <repo path | URL> [--lang ko|en] [--style ..] [--duration 30] [--llm gemini]
+            [--url http://localhost:3000] [--pages 4]   draft a storyboard (hook, flows, CTA) from a repo's
+                                      README/metadata/routes or by crawling a site, then dry-run and repair it
   dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
             [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
@@ -46,7 +51,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions"].includes(k)) flags[k] = argv[++i];
+    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "comment"].includes(k)) flags[k] = argv[++i];
     else flags[k] = true;
   } else pos.push(a);
 }
@@ -67,6 +72,20 @@ function langsOf(file) {
 async function main() {
   switch (cmd) {
     case "init": {
+      if (flags.from) {
+        const llm = flags.llm === true ? "gemini" : flags.llm ?? process.env.DVK_LLM;
+        const r = await initFrom(flags.from, { dir: pos[0], lang: flags.lang || "en", style: flags.style, duration: flags.duration ? parseLength(flags.duration) : undefined,
+          llm, url: flags.url, pages: flags.pages ? Number(flags.pages) : 4, force: !!flags.force,
+          deps: { launchBrowser, serveStatic, preflight, loadStoryboard } });
+        console.log(`\ndraft: ${r.file}`);
+        for (const n of r.draft.notes) console.log(`  · ${n}`);
+        for (const f of r.flagged) console.log(`  ! ${f}`);
+        console.log(r.verified === true ? "  ✓ check --dry-run passed on the draft" : r.verified === false ? "  ✗ check --dry-run still fails: fix the flagged steps" : "  - no browser scenes to dry-run");
+        const shown = path.relative(process.cwd(), r.file).startsWith("../..") ? r.file : path.relative(process.cwd(), r.file);
+        console.log(`next: dvk review ${shown}  &&  dvk build ${shown}`);
+        if (r.verified === false) process.exit(1);
+        return;
+      }
       const dir = path.resolve(pos[0] || ".");
       fs.mkdirSync(path.join(dir, "site"), { recursive: true });
       const tpl = path.join(HERE, "..", "templates");

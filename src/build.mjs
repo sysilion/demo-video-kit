@@ -33,7 +33,7 @@ const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "
   ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
 // Static file server for `serve: ./site` → {{base}} in URLs.
-function serveStatic(dir) {
+export function serveStatic(dir) {
   return new Promise((resolve) => {
     const srv = http.createServer((req, res) => {
       let p = decodeURIComponent(new URL(req.url, "http://x").pathname);
@@ -588,7 +588,7 @@ export async function preflight(sb, { log = console.log, scenes = sb.scenes, cac
   try {
     for (const s of browserScenes) {
       const p = await preflightScene(browser, s, sb, { resolveUrl: srv.resolveUrl, timeout: (sb.check.preflightTimeout ?? 8) * 1000,
-        ignoreConsole: sb.check.ignoreConsole || [] });
+        ignoreConsole: sb.check.ignoreConsole || [], ignoreRequests: sb.check.ignoreRequests || [] });
       problems.push(...p);
       log(`   ${p.length ? "✗" : "✓"} ${s.id}`);
     }
