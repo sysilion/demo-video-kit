@@ -6,8 +6,9 @@ import { splitSentences } from "./timing.mjs";
 import { deepMerge, isObj, loadCustomStyles, resolveStyle, styleDefaults } from "./styles.mjs";
 import { parseLength, VARIANTS } from "./planner.mjs";
 import { normalizeSteps } from "./setup.mjs";
+import { normalizeDesktopAction } from "./desktop.mjs";
 
-export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code", "punchline", "diagram"];
+export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code", "punchline", "diagram", "desktop"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
   "spotlight", "zoom", "unzoom", "lowerThird", "clear", "cue", "pause", "eval", "select"];
 export const FORMATS = { "16x9": [16, 9], "9x16": [9, 16], "1x1": [1, 1], "4x5": [4, 5] };
@@ -137,7 +138,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   const scenes = sb.scenes.map((s, i) => {
     const where = `scene #${i + 1}${s?.id ? ` (${s.id})` : ""}`;
     if (!s || typeof s !== "object") throw new StoryboardError(`${where}: must be a mapping`);
-    const type = s.type || (s.url || s.actions ? "browser" : s.steps ? "terminal" : s.code || s.file ? "code" : s.nodes ? "diagram" : "card");
+    const type = s.type || (s.app ? "desktop" : s.url || s.actions ? "browser" : s.steps ? "terminal" : s.code || s.file ? "code" : s.nodes ? "diagram" : "card");
     if (!SCENE_TYPES.includes(type)) throw new StoryboardError(`${where}: unknown type "${type}" (use ${SCENE_TYPES.join(", ")})`);
     const id = String(s.id || `${type}${i + 1}`);
     if (!/^[\w-]+$/.test(id)) throw new StoryboardError(`${where}: id must be letters, digits, - or _`);
@@ -264,6 +265,11 @@ function validateScene(s, where, resolve) {
       break;
     }
     case "video": need("src"); s.src = resolve(s.src); break;
+    case "desktop":
+      need("app");
+      try { s.actions = (s.actions || []).map((a, k) => normalizeDesktopAction(a, `${where} action #${k + 1}`)); }
+      catch (e) { throw new StoryboardError(e.message.startsWith(where) ? e.message : `${where}: ${e.message}`); }
+      break;
     case "code":
       if (!s.code && !s.file) throw new StoryboardError(`${where}: code scene needs \`code\` or \`file\``);
       if (s.file) { s.code = fs.readFileSync(resolve(s.file), "utf8"); s.lang = s.lang || path.extname(s.file).slice(1); }

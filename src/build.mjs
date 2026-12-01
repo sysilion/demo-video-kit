@@ -20,6 +20,7 @@ import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
+import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
   SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
 
@@ -166,6 +167,18 @@ export function printPlan(p, log = console.log) {
   log("");
 }
 
+// Desktop scenes can only be recorded on a Mac with a screen. Elsewhere (CI, Linux) each one is
+// replaced by its `fallback:` (a card, a clip, a still) or dropped, and the build carries on.
+export function resolveDesktop(sb, scenes, log = () => {}, support = desktopSupport()) {
+  if (support.ok || !scenes.some((s) => s.type === "desktop")) return scenes;
+  return scenes.flatMap((s) => {
+    if (s.type !== "desktop") return [s];
+    const fb = fallbackScene(s, support.why, { baseDir: sb.baseDir });
+    log(`   ! ${s.id}: desktop recording skipped (${support.why}); ${fb ? `using its fallback (${fb.type})` : "scene dropped"}`);
+    return fb ? [fb] : [];
+  });
+}
+
 // Step numbers for styles that want them (tutorial): every scene except intro/outro cards.
 function numberSteps(scenes) {
   let n = 0;
@@ -175,7 +188,7 @@ function numberSteps(scenes) {
   });
 }
 
-export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants, cache = true } = {}) {
+export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
@@ -188,6 +201,9 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
   log(`dvk ${isPreview ? "preview" : "build"}: ${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}${target ? `, ${target}s` : ""}] → ${dir}`);
 
   log("1/6 prepare");
+  scenes = resolveDesktop(sb, scenes, log, desktop.support);   // `desktop` = {support, deps}: injected by tests
+  if (!scenes.length) throw new Error("nothing to build: every scene was a desktop scene that cannot be recorded here");
+  const skipped = [];
   const term = {};
   for (const s of scenes) if (s.type === "terminal") term[s.id] = captureTerminal(s, sb);
   // terminal line counts feed the action estimates
@@ -240,6 +256,16 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
           const duration = round(Math.max(r.duration, n.audio + (s.hold ?? sb.timing.hold)));
           recs[s.id] = { duration, actionsEnd: round(r.duration), audio: n.audio, clip: r.file,
             text: (term[s.id] || []).map((st) => [st.cmd, ...st.lines].join("\n")).join("\n") };
+        } else if (s.type === "desktop") {
+          // a live screen: when it cannot be recorded after all (permission, missing window) the scene is left out
+          try {
+            const r = await recordDesktop(s, { cues: n.cues, audio: n.audio, dir: path.join(work, `desktop-${s.id}`), hold: sb.timing.hold, fps: sb.video.fps, warn, deps: desktop.deps });
+            recs[s.id] = { duration: r.duration, actionsEnd: r.actionsEnd, audio: n.audio, clip: r.file, clipStart: r.lead, text: "", recorder: r.recorder };
+          } catch (e) {
+            warn(`${e.message.split("\n")[0]}; scene left out`);
+            skipped.push(s.id);
+            continue;
+          }
         } else if (s.type === "video") {
           const clipLen = probeDuration(s.src) - (s.start || 0);
           const duration = round(s.duration === "clip" ? Math.max(clipLen, n.audio) : s.duration ?? Math.max(n.audio + (s.hold ?? sb.timing.hold), 2));
@@ -254,8 +280,10 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         if (!hit) { r.key = key; r.recSecs = (Date.now() - tRec) / 1000; }
         elapsed += r.duration - (s.transition.type === "none" ? 0 : s.transition.duration);
         if (n.audio > r.duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${r.duration}s)`);
-        log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s${hit ? "  (cached)" : ""}`);
+        log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s${hit ? "  (cached)" : ""}${r.recorder ? `  (${r.recorder})` : ""}`);
       }
+      if (skipped.length) use = use.filter((s) => recs[s.id]);
+      if (!use.length) throw new Error("nothing was recorded");
       run_ = { use, narr, voice, recs };
       if (!target) break;
       const fps = sb.video.fps;
@@ -330,7 +358,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       const split = r.key && pad > 0.01;
       const raw = split ? path.join(work, `seg-${s.id}.raw.mp4`) : seg;
       const p = split ? 0 : pad;
-      if (r.clip) await encodeClip({ ...s, src: r.clip, start: 0 }, raw, { ...base, duration: r.duration, fast, pad: p });
+      if (r.clip) await encodeClip({ ...s, src: r.clip, start: r.clipStart ?? 0 }, raw, { ...base, duration: r.duration, fast, pad: p });
       else if (s.type === "video") await encodeClip(s, raw, { ...base, duration: r.duration, fast, pad: p });
       else await encodeFrames(r.concat, raw, { ...base, duration: r.duration, fast, pad: p,
         frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
@@ -570,11 +598,24 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
   return { ok: !problems.length, problems, ocr: ocrInfo };
 }
 
+// Desktop scenes in the dry run: on a Mac that can record, the app must exist. Elsewhere they are skipped anyway.
+export function preflightDesktop(scenes, { support = desktopSupport(), run = sh } = {}) {
+  if (!support.ok) return [];
+  const problems = [];
+  for (const s of scenes.filter((s) => s.type === "desktop")) {
+    try { run("osascript", ["-e", `id of application "${String(s.app).replace(/["\\]/g, "")}"`]); }
+    catch { problems.push({ scene: s.id, kind: "app", message: `application "${s.app}" not found` }); }
+  }
+  return problems;
+}
+
 // dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
 // With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
 export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false } = {}) {
   const browserScenes = scenes.filter((s) => s.type === "browser");
-  if (!browserScenes.length) return { ok: true, problems: [] };
+  const deskProblems = preflightDesktop(scenes);
+  for (const p of deskProblems) log(`  ✗ ${p.scene}: ${p.kind}: ${p.message}`);
+  if (!browserScenes.length) return { ok: !deskProblems.length, problems: deskProblems };
   const pkey = preflightKey(sb, scenes);
   if (cache && preflightPassed(sb, pkey)) {
     log("preflight: unchanged since the last passing dry run, skipped (--no-cache to re-run)");
@@ -584,7 +625,7 @@ export async function preflight(sb, { log = console.log, scenes = sb.scenes, cac
   log(`preflight: ${browserScenes.length} browser scene(s), dry run`);
   const srv = await startServers(sb, log);
   const browser = await launchBrowser();
-  const problems = [];
+  const problems = [...deskProblems];
   try {
     for (const s of browserScenes) {
       const p = await preflightScene(browser, s, sb, { resolveUrl: srv.resolveUrl, timeout: (sb.check.preflightTimeout ?? 8) * 1000,

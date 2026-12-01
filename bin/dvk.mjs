@@ -7,6 +7,7 @@ import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
 import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, serveStatic, startServers } from "../src/build.mjs";
 import { initFrom } from "../src/draft.mjs";
 import { prDemo } from "../src/pr.mjs";
+import { captureHelper, desktopSupport } from "../src/desktop.mjs";
 import { launchBrowser } from "../src/record.mjs";
 import { review } from "../src/review.mjs";
 import { parseLength } from "../src/planner.mjs";
@@ -228,6 +229,8 @@ async function main() {
         ["tesseract", "brew install tesseract tesseract-lang  (optional, OCR check)"], ["edge-tts", "pipx install edge-tts  (or brew install uv: uvx edge-tts is used automatically)"],
         ["uvx", "brew install uv  (runs edge-tts without installing)"], ["say", "macOS only (offline fallback voice)"], ["piper", "pipx install piper-tts  (optional)"]];
       for (const [t, hint, req] of tools) console.log(`${has(t) ? "✓" : req ? "✗" : "-"} ${t.padEnd(10)} ${has(t) || hint}`);
+      const ds = desktopSupport();
+      console.log(`${ds.ok ? "✓" : "-"} desktop    ${ds.ok ? `macOS window recording (${captureHelper() ? "ScreenCaptureKit helper" : "screencapture; swiftc would enable the ScreenCaptureKit helper"}); needs Screen Recording + Accessibility for this terminal` : ds.why}`);
       try { const { chromium } = await import("playwright"); console.log(`✓ chromium   ${chromium.executablePath()}`); }
       catch { console.log("✗ playwright  npm install && npx playwright install chromium"); }
       return;

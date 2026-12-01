@@ -88,6 +88,7 @@ export function appFingerprint(sb, { run = sh } = {}) {
 export function sceneCacheable(scene, sb, app) {
   if (scene.cache === false) return false;
   if (scene.type === "terminal" && typeof scene.vhs === "object" && scene.vhs?.live) return false;   // live shell output
+  if (scene.type === "desktop") return false;                                                         // a live screen
   if (scene.type !== "browser") return true;
   if (!app.ok) return false;
   const cfg = cacheConfig(sb.cache);

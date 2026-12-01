@@ -151,6 +151,8 @@ function sheetHtml({ sb, rows, mocks, total, problems, page, pages }) {
 }
 
 export async function review(sb, { scenes = sb.scenes, dir, log = console.log, startServers, captureTerminal, perPage = 6 } = {}) {
+  // a desktop scene cannot be staged: the sheet shows a placeholder card for it
+  scenes = scenes.map((s) => (s.type === "desktop" ? { ...s, type: "card", title: s.title || s.app, subtitle: "desktop recording", actions: undefined } : s));
   mkdirp(dir);
   for (const f of fs.readdirSync(dir)) if (/\.(jpg|png|html)$/.test(f)) fs.rmSync(path.join(dir, f));
   log(`review: ${scenes.length} scene(s) → ${dir}`);

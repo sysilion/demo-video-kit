@@ -241,6 +241,14 @@ export function estimateActions(scene, cueStarts = [], { pauseScale = 1, cursorS
         case "cue": atCue(a.cue); break;
       }
     }
+  } else if (scene.type === "desktop") {
+    for (const a of scene.actions || []) {
+      if (a.verb === "cue") { atCue(a.cue); continue; }
+      if (a.at != null) t = Math.max(t, a.at);
+      if (a.verb === "keystroke") t += String(a.keystroke).length * ((a.delay ?? 55) / 1000 + 0.02) + 0.4;
+      else if (a.verb === "wait" || a.verb === "pause") { const p = sec(a[a.verb], 0); t += p * pauseScale; pauses += p; }
+      else t += 0.25 + (a.after ?? 0.25);
+    }
   } else if (scene.type === "terminal") {
     for (const st of scene.steps || []) {
       atCue(st.cue);

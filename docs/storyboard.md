@@ -49,7 +49,7 @@ Every scene has these fields:
 | key | |
 |---|---|
 | `id` | letters, digits, `-`, `_`; used by `dvk preview <id>` |
-| `type` | `card`, `browser`, `terminal`, `code`, `image`, `video`, `diagram`, `punchline` (inferred if omitted) |
+| `type` | `card`, `browser`, `desktop`, `terminal`, `code`, `image`, `video`, `diagram`, `punchline` (inferred if omitted) |
 | `narration` | a string (split into sentences, one caption each), a list (one cue per item), or items like `{text, say, caption}`. Variants: `{short: ..., medium: ..., long: ...}` |
 | `captions` | a list overriding the caption of each line, or `false` |
 | `pronounce` | per-scene additions |
@@ -149,6 +149,22 @@ Some good free edge voices (`dvk voices edge --lang ko` lists all of them):
 - Chinese: zh-CN-XiaoxiaoNeural
 
 Offline `say` voices: Samantha (en), Yuna (ko).
+
+### desktop (macOS)
+
+Records one app window with scripted AppleScript actions; see the README for permissions.
+
+| field | |
+|---|---|
+| `app` | application name (activated before recording); `process` if the System Events process name differs |
+| `window` | part of the window title, when the app has several windows |
+| `bounds` | `{x, y, width, height}` in points: place and size the window first |
+| `launch`, `launchWait` | `false` to leave the app alone; seconds to wait after activating (1.0) |
+| `setup`, `teardown` | AppleScript snippets run before and after (teardown always runs) |
+| `recorder` | force one or an order: `sck`, `screencapture`, `avfoundation` |
+| `fallback` | when recording is impossible (CI, Linux, no permission): `skip` (default), `card`, or a path to a clip or still |
+| `timeout` | seconds allowed per AppleScript call (20) |
+| `actions` | `keystroke: text` (+ `delay` ms per character), `key: cmd+shift+n` / `return` / `tab` / arrows, `click: {x, y}` (window-relative points), `menu: [Menu, Item, …]`, `activate`, `applescript: source`, `cue: n`, `pause: s`; each takes `at`, `after`, `optional` |
 
 ## Styles
 

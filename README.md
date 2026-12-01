@@ -1,6 +1,6 @@
 # demo-video-kit (`dvk`)
 
-Scripted product demo videos from a YAML storyboard. You describe the scenes (title cards, a real browser session, terminal output, code, images or clips) plus the narration. `dvk` synthesizes the narration first, records each scene to fit it, and renders a finished video with captions, transitions, music ducking, vertical and square cuts, a thumbnail, a GIF and chapters. It then checks the result for leaked secrets and for text that should have appeared.
+Scripted product demo videos from a YAML storyboard. You describe the scenes (title cards, a real browser session, a macOS app window, terminal output, code, images or clips) plus the narration. `dvk` synthesizes the narration first, records each scene to fit it, and renders a finished video with captions, transitions, music ducking, vertical and square cuts, a thumbnail, a GIF and chapters. It then checks the result for leaked secrets and for text that should have appeared.
 
 Everything it uses is free: Playwright/Chromium, ffmpeg, Microsoft Edge neural voices via `edge-tts` (no key needed), macOS `say` as an offline fallback, and tesseract for OCR.
 
@@ -131,6 +131,35 @@ Styles tune each of these.
 ## Terminal scenes with vhs
 
 With [vhs](https://github.com/charmbracelet/vhs) installed (`brew install vhs`), `vhs: true` renders a terminal scene in a real shell and terminal emulator. The tape is generated from the steps; commands are typed, and their output is the output captured and masked during prepare, or `vhs: {live: true}` runs them. The scene is composited like a clip and timed to the narration. Without vhs, the HTML terminal is used.
+
+## Desktop app scenes (macOS)
+
+A `desktop` scene records a native app window while scripted actions run in sync with the narration:
+
+```yaml
+- id: notes
+  type: desktop
+  app: TextEdit
+  bounds: { x: 120, y: 90, width: 1280, height: 800 }    # place the window first (optional)
+  setup: ['tell application "TextEdit" to make new document']
+  teardown: ['tell application "TextEdit" to close front document saving no']
+  fallback: card                # when it cannot be recorded: skip (default) | card | ./clip.mp4 | ./still.png
+  narration: [Notes are typed straight into the app., One shortcut makes them bold.]
+  actions:
+    - keystroke: "Ship the demo video"      # typed with a human rhythm
+    - cue: 1                                # wait for narration line 2
+    - key: cmd+a
+    - key: cmd+b
+    - menu: [Format, Font, Bigger]
+    - click: { x: 240, y: 160 }             # points, relative to the window
+    - pause: 1
+```
+
+The window is found through CGWindowList by process id (owner names are localized, so "Calculator" may be listed as "계산기"), and recorded with the first recorder that starts: a small ScreenCaptureKit helper (`src/desktop/capture.swift`, compiled once with `swiftc` into `~/.cache/dvk/`; captures only that window, even when another window overlaps it), then `screencapture -v` on the window rectangle, then ffmpeg `avfoundation` cropped to it. The clip is trimmed to the scene clock and composed like any other scene. Actions are AppleScript: `keystroke`, `key`, `click`, `menu`, `activate`, raw `applescript`, plus `cue`, `pause` and `optional: true`.
+
+**Permissions.** macOS asks once, for the terminal app that runs `dvk`: *Screen Recording* (System Settings → Privacy & Security → Screen Recording) for the recorder, and *Accessibility* (same pane) for keystrokes, clicks and window placement; controlling an app also triggers an *Automation* prompt the first time. Restart the terminal after granting them. `dvk doctor` shows which recorder will be used. The window has to be on the visible desktop: not on another Space, not behind a full-screen app, and the screen must be unlocked.
+
+**Elsewhere.** On Linux, in CI (`CI` set) or with `DVK_DESKTOP=off`, desktop scenes are not attempted: each one is replaced by its `fallback:` or dropped, and the rest of the video builds as usual. The same happens when a recording fails at build time (no permission, no window): the build warns, leaves the scene out and carries on. Desktop scenes are never cached.
 
 ## Styles
 
