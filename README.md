@@ -342,7 +342,7 @@ The title, description, tags, chapters (from `<name>.chapters.txt`, when YouTube
 
 ## Rendering on GitHub Actions
 
-[`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards on every push that touches `examples/`, `templates/` or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
+[`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards and runs the tests on every push that touches `examples/`, `templates/`, the source (`src/`, `bin/`, `test/`, `package.json`) or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
 
 It needs no paid service and no secret. If the runner cannot reach the voice service, narration falls back to a silent placeholder of the right length (`DVK_TTS_FALLBACK=mock`), so the render still completes and the summary says so. `DVK_TTS=mock` forces that placeholder, which is also handy for offline work. A `GEMINI_API_KEY` repository secret is optional: with it, the `draft` job writes its storyboard with Gemini; without it the deterministic templates are used. Two more jobs run the tests on Linux and, on a macOS runner, compile the ScreenCaptureKit helper and run the desktop-scene tests.
 
@@ -417,7 +417,30 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 npm test
 ```
 
-These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker, plus word-level captions, the render cache, the timeline export, the draft generator, PR demos, desktop scenes (with a mock recorder) and the mock voice, plus the quality report, idle compression, beat detection and alignment, translation (with a stand-in for Gemini), recorded-voice alignment, recording clean-up, style learning, the MCP server (through a client harness), the studio (driven with Playwright) and publishing (against a mock API: nothing is ever uploaded). The pre-flight, review, draft, cache and PR tests drive headless Chromium against local pages; none of them needs the network.
+These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker, the pipeline helpers (static server, URL resolution, terminal capture, plan tables) and the CLI itself (argument parsing, exit codes, error messages), plus word-level captions, the render cache, the timeline export, the draft generator, PR demos, desktop scenes (with a mock recorder) and the mock voice, plus the quality report, idle compression, beat detection and alignment, translation (with a stand-in for Gemini), recorded-voice alignment, recording clean-up, style learning, the MCP server (through a client harness), the studio (driven with Playwright) and publishing (against a mock API: nothing is ever uploaded). The pre-flight, review, draft, cache and PR tests drive headless Chromium against local pages; none of them needs the network.
+
+## Source layout
+
+`dvk help` lists every command and flag. The code behind them:
+
+| | |
+|---|---|
+| `bin/dvk.mjs` | the CLI: argument parsing and one `case` per command |
+| `src/storyboard.mjs`, `styles.mjs`, `motion.mjs`, `safezones.mjs` | loading and normalizing a storyboard, style presets, motion rules, platform safe zones |
+| `src/build.mjs` | `build()`: prepare, narrate, record each scene, assemble, render the outputs, write `report.json` |
+| `src/narrate.mjs`, `tts/`, `voice.mjs`, `asr.mjs` | narration: TTS backends and their cache, the user's recorded voice, whisper alignment |
+| `src/fit.mjs`, `planner.mjs`, `shorten.mjs` | length fitting: estimates, the planner, short narration variants |
+| `src/servers.mjs`, `setup.mjs`, `terminal.mjs` | what a recording runs against: the static server, `setup:`/`teardown:`, captured terminal output |
+| `src/record.mjs`, `stage/`, `desktop.mjs`, `desktop/`, `vhs.mjs` | recorders: headless Chromium, the stage page, macOS windows, vhs |
+| `src/compose.mjs`, `captions.mjs`, `timing.mjs`, `idle.mjs`, `beats.mjs`, `sfx.mjs`, `export.mjs` | assembly: ffmpeg graphs, captions, timeline math, idle compression, beat sync, sound effects, OTIO/FCPXML |
+| `src/verify.mjs`, `check.mjs`, `qa.mjs`, `review.mjs`, `output.mjs` | pre-flight and check, forbidden/expected text and OCR, the quality report, the review sheet, output paths |
+| `src/cache.mjs` | the per-scene render cache and its fingerprints |
+| `src/draft.mjs`, `pr.mjs`, `translate.mjs`, `gemini.mjs` | storyboard drafts, PR demos, translation, and the one place that talks to Gemini |
+| `src/clean.mjs`, `stylelearn.mjs` | cleaning a narrated recording, learning a style from a reference video |
+| `src/studio.mjs`, `studio/`, `mcp.mjs`, `publish.mjs` | the local studio, the MCP server, uploads |
+| `src/util.mjs` | process, file and number helpers shared by all of the above |
+
+[docs/CLEANUP.md](docs/CLEANUP.md) records the 0.3.1 tidy-up: what was surveyed, what moved, and what was left alone.
 
 ## License
 

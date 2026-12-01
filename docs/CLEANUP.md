@@ -31,8 +31,8 @@ tidying it. Nothing here changes a CLI flag, a file format or what a build produ
    retries, timeouts and error wording stay with each caller.
 3. **Small helpers defined again and again.** Rounding to three decimals exists seven times (`r3` in
    beats, captions, clean, idle, voice; `round` in planner, record, timing). "First line of an error
-   message" (`e.message.split("\n")[0]`) is written out 18 times. `path.join(baseDir, ".dvk-cache", kind)`
-   is written out 16 times in 8 files. "Read a JSON file or fall back" is an inline try/catch in 20 places.
+   message" (`e.message.split("\n")[0]`) is written out 17 times. `path.join(baseDir, ".dvk-cache", kind)`
+   is written out 16 times in 8 files. "Read a JSON file or fall back" is an inline try/catch in ten places.
    "The main mp4 of a report" is spelled three ways.
 4. **The same estimate in two places.** `review.estimateTimeline` and `studio.quickEstimate` both compute
    a scene's estimated duration and the timeline from it; only the source of the line durations differs.
@@ -60,7 +60,7 @@ tidying it. Nothing here changes a CLI flag, a file format or what a build produ
 Small commits, the full suite after each one.
 
 1. Characterization tests for the untested pipeline helpers (finding 8).
-2. Shared helpers in `util.mjs` (`round3`, `firstLine`, `readJson`, `cachePath`, `mainVideo`), then replace the copies (finding 3).
+2. Shared helpers in `util.mjs` (`round3`, `firstLine`, `readJson`, `cachePath`, `firstMp4`), then replace the copies (finding 3).
 3. `gemini.mjs` (finding 2).
 4. Split `build.mjs` into `serve.mjs`, `fit.mjs`, `verify.mjs`; break the largest inline blocks of
    `build()` into named functions (finding 1).
@@ -81,3 +81,40 @@ Small commits, the full suite after each one.
   `null`; they are not the same function as the three-decimal rounding.
 - **Line length.** The code base is written in long lines throughout; reflowing it would bury the real
   changes in the diff.
+
+## What was done
+
+| finding | result |
+|---|---|
+| 1 | `build.mjs` 761 → 558 lines. Moved out: `output.mjs` (output folder, report table), `servers.mjs` (static server, `setup:` glue), `terminal.mjs` (terminal capture), `narrate.mjs` (recorded voice + TTS, cues), `fit.mjs` (length fitting), `verify.mjs` (check, pre-flight). Inside `build()`, beat loading, the four per-scene recorders, the up-to-date shortcut and the timeline audio list are named functions. `build.mjs` re-exports every name it used to define. |
+| 2 | `gemini.mjs` owns the key lookup, the default model, the request and the answer parsing; the four callers keep their own retries, timeouts and error wording. `shorten.mjs` still exports `readGeminiKey`. |
+| 3 | `util.mjs` gained `round3`, `firstLine`, `readJson`, `cachePath` and `firstMp4`; the copies are gone. |
+| 4 | `planner.estimateScene` and `planner.estimateStarts` serve both the review sheet and the studio preview. |
+| 5 | `fit.withShortVariants` and `fit.fitForReview` replace the copies in the CLI, `build()` and the MCP server. The CLI has one value-flag list and one `--llm` resolver; its imports are static and sorted. |
+| 6 | Removed `idle.writeConcat`, the unused `lineText` in `studio.mjs`, the unused `log` export of `util.mjs`, and six unused imports. |
+| 7 | `StoryboardError`, `TranslateError` and `PublishError` carry a `label`; the CLI prints `label: message` for any labelled error. The output is unchanged. |
+| 8 | New tests: `test/pipeline.test.mjs` (static server, URL resolution, terminal capture, plan application, the printed tables, the Gemini key lookup, LLM shortening), `test/cli.test.mjs` (parsing, exit codes, error prefixes, `init`, `plan`, `cache`, `clicktrack`, `beats`), and one for `refineWithGemini`. 177 → 191 tests. |
+| 9 | README: a source layout table, the test list, the CI trigger. The skill and `docs/storyboard.md` were checked command by command and flag by flag against `dvk help` and needed no change. |
+
+## Bugs found
+
+- **`serveStatic` could serve files from a sibling folder.** It compared paths by string prefix, so with
+  `serve: ./site`, a request for `/..%2fsite-private/key.txt` was answered from `site-private/`. Fixed in
+  its own commit; requests outside the folder get 403.
+- **`serveStatic` crashed the process on a malformed URL.** A bad percent escape (`/%zz`) threw inside the
+  request handler. Fixed in the same commit; the answer is 400.
+
+## Also changed
+
+- The render workflow also runs when `src/`, `bin/`, `test/` or `package.json` change. Before, a push
+  that only touched the source ran neither the tests nor a render.
+
+## How it was checked
+
+- `npm test` after every commit.
+- A lint pass (`no-undef`, `no-unused-vars`) after every move. It is not part of the repo; it caught two
+  references the tests did not reach (the aubio path in `beats.mjs`, the TTS fallback note in `narrate.mjs`).
+- The report example (beat sync, idle compression, check, QA) and the main example fitted to 30 s were
+  built from the tree before the cleanup and from the tree after it, with the mock voice. Same scenes, same
+  files, same check and QA results; the scene timings differ by the same few tenths of a second as two
+  builds of the same tree do (recording runs in real time).
