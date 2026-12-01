@@ -128,7 +128,13 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
   if (defs.transition && sb0.transition !== false && sb0.transition !== "none") sb.transition = deepMerge(defs.transition, strTr(sb0.transition));
 
   const video = { width: 1920, height: 1080, fps: 30, ...(sb.video || {}) };
-  const voiceCfg = sb.voice || {};
+  // voice: recorded (or {backend: recorded, take, tts}): your own voice; the TTS settings stay as the fallback for missing lines
+  const voiceRaw = sb.voice === "recorded" ? { backend: "recorded" } : sb.voice || {};
+  const ownVoice = voiceRaw.backend === "recorded";
+  const voiceCfg = ownVoice ? { ...voiceRaw, backend: voiceRaw.tts || "edge" } : voiceRaw;
+  const recRaw = isObj(sb.recording) ? sb.recording : sb.recording ? { take: sb.recording } : {};
+  const take = recRaw.take ?? voiceRaw.take;
+  if (ownVoice && !take && !(sb.scenes || []).some((x) => x?.recording)) throw new StoryboardError("voice: recorded needs `recording: <file>` (one take), or `recording:` on the scenes");
   const backend = voiceCfg.backend || "edge";
   const perLang = { ...(voiceCfg[lang] || {}) };
   if (typeof voiceCfg[lang] === "string") Object.assign(perLang, { voice: voiceCfg[lang] });
@@ -198,6 +204,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
       frame: s.frame === false ? null : deepMerge(deepMerge(sb.frame || {}, sst.frame || {}), isObj(s.frame) ? s.frame : {}),
       popStyle: deepMerge(deepMerge(sb.pops || {}, sst.pops || {}), {}),
       pops: normalizePops(s.pops, where),
+      recording: Array.isArray(s.recording) ? { lines: s.recording.map((f) => (f ? resolve(f) : null)) } : s.recording ? { take: resolve(isObj(s.recording) ? s.recording.take : s.recording) } : null,
+      voiceMode: s.voice === "tts" ? "tts" : s.voice === "recorded" ? "recorded" : undefined,
       idle: wrapSteps(() => normalizeIdle(s.idle ?? sst.idle ?? (sb0.idle === false ? null : sb.idle ?? sb0.idle))) };
     if (scene.frame && !Object.keys(scene.frame).length) scene.frame = null;
     if (type === "punchline") { if (s.hold === undefined) scene.hold = s.pause ?? 0.9; if (s.min === undefined) scene.min = 1.2; }
@@ -206,6 +214,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     scene.transition = s.transition === undefined ? tr
       : s.transition === "none" || s.transition === false ? { type: "none", duration: 0 }
       : { ...tr, ...(typeof s.transition === "string" ? { type: s.transition } : s.transition) };
+    if (scene.voiceMode === "recorded" && !scene.recording && !take) throw new StoryboardError(`${where}: voice: recorded needs \`recording:\` (a file per line, or one take)`);
+    if (scene.recording?.lines && scene.recording.lines.length > lines.length) throw new StoryboardError(`${where}: recording has ${scene.recording.lines.length} files but narration has ${lines.length} lines`);
     validateScene(scene, where, resolve);
     return scene;
   });
@@ -216,6 +226,8 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     title: sb.title || path.basename(file || "demo", path.extname(file || "")),
     name: sb.name || slug(sb.title || path.basename(file || "demo", path.extname(file || ""))),
     video, voice, theme: { preset: "dark", ...(sb.theme || {}) },
+    recording: take || ownVoice ? { take: take ? resolve(take) : null, denoise: recRaw.denoise ?? voiceRaw.denoise ?? true, normalize: recRaw.normalize ?? voiceRaw.normalize ?? true,
+      minCoverage: recRaw.minCoverage ?? 0.6 } : null,
     serve: sb.serve ? resolve(sb.serve) : null,
     baseUrl: sb.baseUrl || null,
     timing: { lead: 0.4, gap: 0.35, hold: 0.6, ...(sb.timing || {}) },

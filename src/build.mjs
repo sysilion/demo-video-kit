@@ -21,6 +21,7 @@ import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.m
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
 import { runQa } from "./qa.mjs";
+import { atRate, lineKey, prepareRecorded } from "./voice.mjs";
 import { alignCuts, analyzeBeats, beatGrid, nearest, snapToBeat } from "./beats.mjs";
 import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
@@ -98,14 +99,33 @@ export function captureTerminal(scene, sb) {
 
 const TTS_CACHE = (sb) => path.join(sb.baseDir, ".dvk-cache", "tts");
 
+// Lines spoken by the user (voice: recorded) come from their recording; the rest is synthesized.
+// One synthAll call covers every TTS line, so a fallback voice applies to the whole video.
+export async function speak(sb, pairs, recorded, opts = {}) {
+  const res = new Array(pairs.length), tts = [];
+  for (let i = 0; i < pairs.length; i++) {
+    const hit = recorded?.get(lineKey(pairs[i].scene.id, pairs[i].line.text));
+    if (hit) res[i] = await atRate(hit, sb.voice.planRate ?? 1);
+    else tts.push(i);
+  }
+  let voice = sb.voice;
+  if (tts.length) {
+    const r = await synthAll(tts.map((i) => pairs[i].line.say), sb.voice, TTS_CACHE(sb), opts);
+    tts.forEach((i, k) => { res[i] = r.results[k]; });
+    voice = r.voice;
+  }
+  return { results: res, voice, recorded: pairs.length - tts.length, synthesized: tts.length };
+}
+
 // Synthesize the chosen lines (at the planned rate) and lay out cues per scene.
-async function narrate(sb, scenes, log, work) {
-  const flat = scenes.flatMap((s) => s.lines.map((l) => l.say));
-  log(`2/6 narration: ${flat.length} lines via ${sb.voice.backend} (${sb.voice.voice}${sb.voice.rate !== 1 ? `, rate ×${sb.voice.rate.toFixed(2)}` : ""})`);
-  const { results, voice } = await synthAll(flat, sb.voice, TTS_CACHE(sb), {
+async function narrate(sb, scenes, log, work, recorded) {
+  const pairs = scenes.flatMap((s) => s.lines.map((line) => ({ scene: s, line })));
+  const own = recorded ? pairs.filter((p) => recorded.has(lineKey(p.scene.id, p.line.text))).length : 0;
+  log(`2/6 narration: ${pairs.length} lines${own ? `, ${own} in your recorded voice${own < pairs.length ? `, ${pairs.length - own}` : ""}` : ""}${own < pairs.length ? ` via ${sb.voice.backend} (${sb.voice.voice}${sb.voice.rate !== 1 ? `, rate ×${sb.voice.rate.toFixed(2)}` : ""})` : ""}`);
+  const { results, voice } = await speak(sb, pairs, recorded, {
     onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${e.message.split("\n")[0]}); falling back to ${fb.backend} (${fb.voice})`),
   });
-  if (voice.backend === "mock") log("   ! narration is a silent placeholder (mock TTS): timing and captions are estimated");
+  if (voice.backend === "mock" && own < pairs.length) log("   ! narration is a silent placeholder (mock TTS): timing and captions are estimated");
   let k = 0;
   const narr = {};
   for (const s of scenes) {
@@ -114,19 +134,19 @@ async function narrate(sb, scenes, log, work) {
     narr[s.id] = { audio, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption, said: s.lines[i].say, wav: r[i].wav, words: r[i].words })) };
   }
   fs.writeFileSync(path.join(work, "narration.json"), JSON.stringify({ voice, narr }, null, 2));
-  return { narr, voice };
+  return { narr, voice: { ...voice, recordedLines: own, ttsLines: pairs.length - own } };
 }
 
 // --- length fitting ----------------------------------------------------------------------
 // Synthesizes every narration variant at the base rate (cached), estimates action time and
 // runs the planner. `corr` carries measured/estimated ratios from a previous recording pass.
-export async function planFit(sb, scenes, target, { log = () => {}, corr = {} } = {}) {
+export async function planFit(sb, scenes, target, { log = () => {}, corr = {}, recorded } = {}) {
   const est = [];
   for (const s of scenes) {
     const vars = s.variants || { medium: s.lines };
     const audio = {}, cueStarts = {};
     for (const [v, lines] of Object.entries(vars)) {
-      const { results } = await synthAll(lines.map((l) => l.say), sb.voice, TTS_CACHE(sb));
+      const { results } = await speak(sb, lines.map((line) => ({ scene: s, line })), recorded);
       const { cues, audio: a } = buildCues(results.map((r) => r.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
       audio[v] = a * (corr[s.id]?.audio ?? 1);
       cueStarts[v] = cues.map((c) => c.start);
@@ -156,7 +176,7 @@ export function applyPlan(sb, scenes, p) {
     return { ...s, lines, variant: ps.variant, hold: ps.hold - ps.extra, pauseScale: p.pauseScale,
       transition: { ...s.transition, duration: s.transition.duration * p.transScale }, plannedExtra: ps.extra };
   });
-  return { scenes: out, sb: { ...sb, voice: { ...sb.voice, rate: sb.voice.rate * p.rate } } };
+  return { scenes: out, sb: { ...sb, voice: { ...sb.voice, rate: sb.voice.rate * p.rate, planRate: p.rate } } };
 }
 
 export function printPlan(p, log = console.log) {
@@ -219,6 +239,12 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
   }
 
+  // your own voice: cut the take into lines (or load the per-line files); missing lines stay with TTS
+  let recorded = null;
+  if (sb.recording || scenes.some((s) => s.recording)) {
+    recorded = await prepareRecorded(sb, scenes, { log });
+    log(`   recorded voice: ${recorded.stats.found} line(s) from your recording${recorded.stats.missing ? `, ${recorded.stats.missing} fall back to TTS` : ""}`);
+  }
   // incremental render cache: unchanged scenes reuse their recorded segment
   const useCache = cache && cacheConfig(sb.cache).enabled;
   const scache = useCache ? new SceneCache(sb.baseDir) : null;
@@ -245,12 +271,12 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     for (let pass = 1; pass <= (target ? 2 : 1); pass++) {
       let use = scenes;
       if (target) {
-        plan_ = await planFit(sb, scenes, target, { log, corr });
+        plan_ = await planFit(sb, scenes, target, { log, corr, recorded });
         if (pass === 1 || !plan_.within) printPlan(plan_, log);
         ({ scenes: use, sb: sbp } = applyPlan(sb, scenes, plan_));
       }
       use = numberSteps(use);
-      const { narr, voice } = await narrate(sbp, use, log, work);
+      const { narr, voice } = await narrate(sbp, use, log, work, recorded);
       log(`3/6 recording ${use.length} scene(s)${pass > 1 ? " (pass 2, re-fitted with measured timings)" : ""}`);
       const recs = {};
       let elapsed = 0;   // running time, so a ticker keeps scrolling across cuts
@@ -569,7 +595,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     const report = {
       cache: useCache ? { ...cstats, buildKey, fullBuildSeconds: round((Date.now() - t00) / 1000 + cstats.saved) } : { enabled: false },
       timings: { record: round((tRecorded - t00) / 1000), assemble: round((tAssembled - tRecorded) / 1000) },
-      title: sb.title, lang: sb.lang, style: sb.style, voice: { backend: voice.backend, voice: voice.voice, rate: round(voice.rate ?? 1) }, total,
+      title: sb.title, lang: sb.lang, style: sb.style, voice: { backend: voice.backend, voice: voice.voice, rate: round(voice.rate ?? 1), ...(voice.recordedLines ? { recorded: voice.recordedLines, synthesized: voice.ttsLines } : {}) }, total,
       built: new Date().toISOString(), seconds: round((Date.now() - t00) / 1000), preview: isPreview,
       scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
         narration: recs[s.id].audio, actions: recs[s.id].actionsEnd, pad: round(pads[s.id]), lines: s.lines.length, variant: s.variant,
@@ -589,7 +615,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     // what `dvk qa` needs besides the file itself: caption cues and boxes, narration windows, on-screen text boxes
     fs.writeFileSync(path.join(work, "qa-inputs.json"), JSON.stringify({ video: main, ...qaIn,
       captions: srtCues.map((c) => ({ start: c.start, end: c.end, text: c.lines.join(" ") })),
-      narration: voice.backend === "mock" ? [] : scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ start: round(tl.starts[i] + c.start), end: round(tl.starts[i] + c.end), scene: s.id }))),
+      narration: voice.backend === "mock" && !voice.recordedLines ? [] : scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ start: round(tl.starts[i] + c.start), end: round(tl.starts[i] + c.end), scene: s.id }))),
       textBoxes: scenes.flatMap((s, i) => (recs[s.id].boxes || []).filter((b) => b.kind === "text").map((b) => ({ ...b, t: round(tl.starts[i] + b.t) }))),
     }, null, 2));
     log(`6/6 done in ${report.seconds}s: ${main} (${fmtClock(total)}, ${total.toFixed(1)}s)`);
