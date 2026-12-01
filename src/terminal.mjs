@@ -1,7 +1,14 @@
 // Terminal scenes: what each step prints, captured before recording.
 import { sh } from "./util.mjs";
 
-// Terminal steps with `run: true` execute for real (before recording) so the video shows true output.
+/**
+ * Terminal steps with `run: true` execute for real (before recording) so the video shows true output.
+ * Output is stripped of ANSI codes, masked with the storyboard's and the scene's `mask:` patterns and
+ * cut to `maxLines`. A failing command throws unless the step says `allowFail`.
+ * @param {{steps: object[], mask?: string[]}} scene
+ * @param {{baseDir: string, mask?: string[]}} sb
+ * @returns {object[]} the steps, each with `lines: string[]`
+ */
 export function captureTerminal(scene, sb) {
   const mask = [...(sb.mask || []), ...(scene.mask || [])].map((m) => new RegExp(m, "g"));
   return scene.steps.map((st) => {

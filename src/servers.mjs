@@ -8,7 +8,11 @@ import { runSetup } from "./setup.mjs";
 const MIME = { ".html": "text/html; charset=utf-8", ".css": "text/css", ".js": "text/javascript", ".json": "application/json",
   ".png": "image/png", ".jpg": "image/jpeg", ".svg": "image/svg+xml", ".webp": "image/webp", ".woff2": "font/woff2", ".ico": "image/x-icon" };
 
-// Static file server for `serve: ./site` → {{base}} in URLs.
+/**
+ * Static file server for `serve: ./site` → {{base}} in URLs. Binds to 127.0.0.1 on a free port.
+ * @param {string} dir
+ * @returns {Promise<{url: string, close: () => void}>}
+ */
 export function serveStatic(dir) {
   const root = path.resolve(dir);
   return new Promise((resolve) => {
@@ -27,7 +31,13 @@ export function serveStatic(dir) {
   });
 }
 
-// setup: steps (services, seeds) + legacy `server:` + static `serve:`; returns URL resolver and closer.
+/**
+ * setup: steps (services, seeds) + legacy `server:` + static `serve:`.
+ * @param {object} sb normalized storyboard
+ * @param {(line: string) => void} log
+ * @returns {Promise<{resolveUrl: (u: string) => string, base: string|undefined, close: () => Promise<void>}>}
+ *   resolveUrl fills {{base}} and makes root-relative URLs absolute; close runs teardown and stops the servers
+ */
 export async function startServers(sb, log) {
   const closers = [];
   let base = sb.baseUrl;

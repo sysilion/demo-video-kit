@@ -8,8 +8,16 @@ import { pronounce } from "./storyboard.mjs";
 import { buildCues } from "./timing.mjs";
 import { cachePath, probeDuration } from "./util.mjs";
 
-// Synthesizes every narration variant at the base rate (cached), estimates action time and
-// runs the planner. `corr` carries measured/estimated ratios from a previous recording pass.
+/**
+ * Synthesizes every narration variant at the base rate (cached), estimates action time and
+ * runs the planner.
+ * @param {object} sb normalized storyboard
+ * @param {object[]} scenes
+ * @param {number} target seconds
+ * @param {{log?: Function, corr?: Record<string, {actions?: number, audio?: number}>, recorded?: Map<string, object>|null}} [opts]
+ *   corr carries measured/estimated ratios from a previous recording pass
+ * @returns {Promise<object>} the plan (planner.plan): per-scene variant, hold and duration; rate, scales, total, within, notes
+ */
 export async function planFit(sb, scenes, target, { log = () => {}, corr = {}, recorded } = {}) {
   const est = [];
   for (const s of scenes) {
@@ -38,6 +46,11 @@ export async function planFit(sb, scenes, target, { log = () => {}, corr = {}, r
   return plan(est, target, opts);
 }
 
+/**
+ * Apply a plan: drop the scenes it left out, switch to the chosen narration variants, scale holds,
+ * pauses, transitions and the voice rate.
+ * @returns {{scenes: object[], sb: object}}
+ */
 export function applyPlan(sb, scenes, p) {
   const keep = scenes.filter((s) => p.scenes.find((x) => x.id === s.id)?.included);
   const out = keep.map((s) => {

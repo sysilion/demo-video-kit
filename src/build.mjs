@@ -164,7 +164,23 @@ function timelineAudio({ sb, scenes, narr, starts, lines, total }) {
   return au;
 }
 
-// fitted: the target is a dubbed language's fit to the original length, not a cut of its own (same output folder)
+/**
+ * Build one video: narration, recording, assembly, outputs, then the check and the quality report.
+ * @param {object} sb normalized storyboard (storyboard.loadStoryboard)
+ * @param {object} [opts]
+ * @param {string[]|null} [opts.preview] scene ids for a fast half-resolution preview (no check, no QA)
+ * @param {string[]} [opts.only] build just these scenes
+ * @param {boolean} [opts.fast] faster, lower-quality encode
+ * @param {boolean} [opts.check] run the check after the build (default true)
+ * @param {boolean|"strict"} [opts.qa] run the quality report; "strict" fails on warnings (default true)
+ * @param {number} [opts.target] target length in seconds (default: the storyboard's `length`)
+ * @param {boolean} [opts.fitted] the target is a dubbed language's fit to the original length, not a cut of its own (same output folder)
+ * @param {"simple"|"llm"|"off"} [opts.autoVariants] generate short narration variants for length fitting
+ * @param {boolean} [opts.cache] reuse unchanged scenes from the render cache (default true)
+ * @param {{support?: object, deps?: object}} [opts.desktop] injected by tests: desktop support and recorder stand-ins
+ * @param {(line: string) => void} [opts.log]
+ * @returns {Promise<object>} the report written to report.json. A failed check or QA throws an Error carrying `.report`.
+ */
 export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {} } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;

@@ -11,7 +11,12 @@ import { launchBrowser, preflightScene } from "./record.mjs";
 import { startServers } from "./servers.mjs";
 import { firstMp4, fmtClock, sh } from "./util.mjs";
 
-// Runs against an existing build directory (report.json + texts.json + the mp4).
+/**
+ * Runs against an existing build directory (report.json + texts.json + the mp4).
+ * @param {object} sb normalized storyboard
+ * @param {{dir?: string, log?: Function, ocr?: boolean}} [opts] ocr: true requires OCR, false skips it, undefined follows check.ocr
+ * @returns {Promise<{ok: boolean, problems: string[], ocr: string}>}
+ */
 export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } = {}) {
   const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8"));
   const texts = JSON.parse(fs.readFileSync(path.join(dir, "work", "texts.json"), "utf8"));
@@ -66,8 +71,13 @@ export function preflightDesktop(scenes, { support = desktopSupport(), run = sh 
   return problems;
 }
 
-// dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
-// With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
+/**
+ * dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
+ * With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
+ * @param {object} sb normalized storyboard
+ * @param {{log?: Function, scenes?: object[], cache?: boolean}} [opts]
+ * @returns {Promise<{ok: boolean, problems: {scene: string, kind: string, message: string, step?: number, verb?: string, selector?: string}[], skipped?: boolean}>}
+ */
 export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false } = {}) {
   const browserScenes = scenes.filter((s) => s.type === "browser");
   const deskProblems = preflightDesktop(scenes);

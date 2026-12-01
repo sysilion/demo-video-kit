@@ -2,12 +2,18 @@
 import path from "node:path";
 import { fmtClock } from "./util.mjs";
 
-// out/<name>/<lang>[-<style>][-<N>s]/
+/**
+ * out/<name>/<lang>[-<style>][-<N>s]/
+ * @param {object} sb normalized storyboard
+ * @param {{preview?: boolean, target?: number|null}} [opts] target: the length a cut was fitted to, in seconds
+ * @returns {string}
+ */
 export function outDir(sb, { preview, target } = {}) {
   const tag = [sb.lang, sb.style, target ? `${target}s` : null].filter(Boolean).join("-");
   return path.join(sb.outputs.dir, sb.name, preview ? `preview-${tag}` : tag);
 }
 
+/** The per-scene table of a build report (report.scenes, report.total), one `log` call per row. */
 export function printTable(report, log = console.log) {
   log("\n  scene          type      start   narration  actions  duration");
   for (const s of report.scenes) {

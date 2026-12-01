@@ -6,8 +6,15 @@ import { synthAll } from "./tts/index.mjs";
 import { cachePath, firstLine } from "./util.mjs";
 import { atRate, lineKey } from "./voice.mjs";
 
-// Lines spoken by the user (voice: recorded) come from their recording; the rest is synthesized.
-// One synthAll call covers every TTS line, so a fallback voice applies to the whole video.
+/**
+ * Lines spoken by the user (voice: recorded) come from their recording; the rest is synthesized.
+ * One synthAll call covers every TTS line, so a fallback voice applies to the whole video.
+ * @param {object} sb normalized storyboard
+ * @param {{scene: object, line: {text: string, say: string}}[]} pairs
+ * @param {Map<string, object>|null} recorded lines found in the user's recording (voice.prepareRecorded)
+ * @param {object} [opts] passed to synthAll (onFallback, …)
+ * @returns {Promise<{results: {wav: string, duration: number, words?: object[]}[], voice: object, recorded: number, synthesized: number}>}
+ */
 export async function speak(sb, pairs, recorded, opts = {}) {
   const res = new Array(pairs.length), tts = [];
   for (let i = 0; i < pairs.length; i++) {
@@ -24,7 +31,10 @@ export async function speak(sb, pairs, recorded, opts = {}) {
   return { results: res, voice, recorded: pairs.length - tts.length, synthesized: tts.length };
 }
 
-// Synthesize the chosen lines (at the planned rate) and lay out cues per scene.
+/**
+ * Synthesize the chosen lines (at the planned rate) and lay out cues per scene. Writes work/narration.json.
+ * @returns {Promise<{narr: Record<string, {audio: number, cues: object[]}>, voice: object}>} narr is keyed by scene id
+ */
 export async function narrate(sb, scenes, log, work, recorded) {
   const pairs = scenes.flatMap((s) => s.lines.map((line) => ({ scene: s, line })));
   const own = recorded ? pairs.filter((p) => recorded.has(lineKey(p.scene.id, p.line.text))).length : 0;
