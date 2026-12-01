@@ -40,7 +40,8 @@ for (const [name, type] of Object.entries({ chromium, webkit, firefox })) {
   for (const s of STYLES) {
     const v = page.locator(`video[poster$="styles/${s}.jpg"]`);
     await v.scrollIntoViewIfNeeded();
-    await page.waitForTimeout(1300);
+    // lazy loops (preload="none") need a moment to fetch before the clock moves
+    await v.evaluate((el) => new Promise((done) => { const t0 = Date.now(); (function poll() { el.currentTime > 0.3 || Date.now() - t0 > 6000 ? done() : setTimeout(poll, 100); })(); }));
     const r = await v.evaluate((el) => ({ paused: el.paused, t: el.currentTime, src: el.currentSrc.split('/').pop(), w: el.videoWidth, muted: el.muted, err: el.error?.message || null }));
     const ok = !r.paused && r.t > 0.3 && r.w > 0 && r.muted && r.src.endsWith('.mp4');
     loops.push(ok);
