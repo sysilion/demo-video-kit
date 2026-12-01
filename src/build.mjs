@@ -351,7 +351,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       if (r.cachedSeg) {
         if (pad > 0.01) await padSegment(r.cachedSeg, seg, { pad, fps, fast, duration: r.duration });
         else fs.copyFileSync(r.cachedSeg, seg);
-        cstats.hits++; cstats.saved += r.cost ?? 0; cstats.reused.push(s.id);
+        // recordings run one after another, encodes run side by side: skipping them saves the sum of the first and the longest of the second
+        cstats.hits++; cstats.saved += r.recCost ?? r.cost ?? 0; cstats.encSaved = Math.max(cstats.encSaved ?? 0, r.encCost ?? 0); cstats.reused.push(s.id);
         return { id: s.id, file: seg, duration: round(r.duration + pad) };
       }
       // cacheable scenes are encoded without the pad (the pad depends on the other scenes), then padded
@@ -365,7 +366,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
       if (r.key) {
         scache.put(r.key, raw, { duration: r.duration, actionsEnd: r.actionsEnd, text: r.text, boxes: r.boxes,
-          cost: round((r.recSecs ?? 0) + (Date.now() - tEnc) / 1000), scene: s.id, stored: new Date().toISOString() });
+          recCost: round(r.recSecs ?? 0), encCost: round((Date.now() - tEnc) / 1000), scene: s.id, stored: new Date().toISOString() });
         if (split) await padSegment(raw, seg, { pad, fps, fast, duration: r.duration });
         cstats.misses++; cstats.recorded.push(s.id);
       } else if (useCache) cstats.uncacheable.push(s.id);
@@ -474,7 +475,8 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     }
 
     const tAssembled = Date.now();
-    cstats.saved = round(cstats.saved);
+    cstats.saved = round(cstats.saved + (cstats.encSaved ?? 0));
+    delete cstats.encSaved;
     // editable timeline (OTIO + FCPXML) next to the mp4: clean segments, narration, sfx, music, captions, chapters
     const tlCfg = sb.outputs.timeline;
     if (!isPreview && tlCfg !== false) {
@@ -524,7 +526,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     }
     if (useCache) {
       const n = scenes.length;
-      log(`  cache: ${cstats.hits}/${n} scenes reused${cstats.hits ? `, saved ~${cstats.saved.toFixed(0)}s of recording` : ""}` +
+      log(`  cache: ${cstats.hits}/${n} scenes reused${cstats.hits ? `, saved ~${cstats.saved.toFixed(0)}s of recording and encoding` : ""}` +
         (cstats.uncacheable.length ? `; not cacheable: ${cstats.uncacheable.join(", ")}${app.why ? ` (${app.why})` : ""}` : ""));
       scache.prune(sb.cache?.maxAgeDays ?? 30);
     }
