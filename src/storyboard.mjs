@@ -82,7 +82,7 @@ export function rateMul(r) {
 
 const STYLE_KEYS = ["theme", "captions", "timing", "video", "outputs", "card", "cursor", "zoom", "motion", "chrome", "sfx", "frame", "pops", "vhs"];
 
-export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length } = {}) {
+export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style, styles, length, words } = {}) {
   if (!raw || typeof raw !== "object") throw new StoryboardError("storyboard is empty");
   const languages = raw.languages || [raw.lang || "en"];
   const defLang = raw.lang || languages[0];
@@ -199,7 +199,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     sfx: sb.sfx && sb.sfx !== false ? sb.sfx : null,
     ticker: Array.isArray(sb.ticker) ? sb.ticker.map(String) : typeof sb.ticker === "string" ? [sb.ticker] : null,
     captions: { burn: true, srt: true, vtt: true, maxChars: lang.startsWith("ko") || lang.startsWith("ja") || lang.startsWith("zh") ? 36 : 44,
-      position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}) },
+      position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}), ...(words !== undefined ? { words } : {}) },
     music: sb.music ? { volume: st.music?.volume ?? 0.18, ratio: st.music?.ratio, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music) } : null,
     outputs: { formats, thumbnail: outputs.thumbnail ?? {}, gif: outputs.gif ?? {}, chapters: outputs.chapters ?? true, dir: resolve(outputs.dir || "out") },
     check: { secrets: true, ocr: "auto", forbid: [], expect: [], sampleEvery: 1, ...(sb.check || {}) },

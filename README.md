@@ -43,10 +43,17 @@ dvk doctor
 | `<name>.mp4` | 1920×1080 master with burned captions and embedded chapters |
 | `<name>-9x16.mp4`, `<name>-1x1.mp4` | vertical (Shorts/Reels) and square cuts: `fit: blur` (default) or `fit: crop` with `focus` |
 | `<name>.srt`, `<name>.vtt` | caption files (CJK-aware line wrapping) |
+| `<name>.words.vtt` | word-timed WebVTT (karaoke cues with inline timestamps) |
 | `<name>.thumbnail.png` | 1280×720 |
 | `<name>.preview.gif` | looping preview of the main demo scene |
 | `<name>.chapters.txt` | YouTube chapter list |
 | `report.json` | per-scene start, narration, action and total durations, length fit, check result |
+
+## Word-highlighted captions
+
+`captions: {words: highlight}` (or `--word-captions highlight`) lights up the word being spoken, karaoke-style: words already said stay bright and upcoming ones are dimmed. `words: {mode: pop, max: 2}` shows only 1–3 words at a time with a small punch-in, for shorts. `meme-shorts` (pop) and `dev-explainer-kr` (highlight) turn it on by default; `captions: {words: false}` or `--word-captions off` turns it off.
+
+Timing comes from edge-tts `WordBoundary` events, shifted by the silence that is trimmed from each line. Other voices (`say`, Piper, a custom command) get an estimate proportional to the spoken characters. When a caption and the spoken text are tokenized differently (a `pronounce:` override, Japanese or Chinese without spaces), time is still warped through the real boundaries, so pauses land where the voice paused. Korean splits on spaces, Japanese and Chinese are segmented into words with `Intl.Segmenter`, and a word is never broken across lines. Every build also writes `<name>.words.vtt`, whatever the burn-in mode.
 
 ## Review sheet
 

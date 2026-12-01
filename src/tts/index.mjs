@@ -2,9 +2,13 @@
 // so measured durations are exactly the spoken part and timing stays tight.
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { has, hash, mkdirp, probeDuration, run, sh } from "../util.mjs";
 
-const TRIM = "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05," +
+const HERE = path.dirname(fileURLToPath(import.meta.url));
+
+const TRIM_START = "silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.05";
+const TRIM = TRIM_START + "," +
   "areverse,silenceremove=start_periods=1:start_threshold=-50dB:start_silence=0.08,areverse";
 
 async function toWav(src, dst) {
@@ -23,6 +27,23 @@ function edgeCommand() {
   return edgeCmd;
 }
 
+// A Python that can `import edge_tts`, for word boundaries (the CLI only reports sentences).
+let edgePy;
+export function edgePython() {
+  if (edgePy !== undefined) return edgePy;
+  edgePy = null;
+  const bin = has("edge-tts");
+  if (bin) {
+    try {  // pipx/pip console script: its shebang is the interpreter that has the package
+      const m = /^#!\s*(\S+python\S*)/.exec(fs.readFileSync(bin, "utf8").split("\n")[0]);
+      if (m && fs.existsSync(m[1])) edgePy = [m[1]];
+    } catch {}
+  }
+  if (!edgePy) { try { sh("python3", ["-c", "import edge_tts"]); edgePy = ["python3"]; } catch {} }
+  if (!edgePy && has("uvx")) edgePy = ["uvx", "--from", "edge-tts", "python"];
+  return edgePy;
+}
+
 // voice.rate is a multiplier (1.1 = 10% faster); edge-tts wants "+10%"
 export const pct = (r) => {
   if (r == null || r === "") return "+0%";
@@ -38,9 +59,21 @@ export const backends = {
     const mp3 = tmp + ".mp3";
     const args = [...cmd.slice(1), "--voice", voice.voice, `--rate=${pct(voice.rate)}`, `--text=${text}`, "--write-media", mp3];
     if (voice.pitch) args.push(`--pitch=${voice.pitch}`);
+    const py = voice.words === false ? null : edgePython();
     let lastErr;
     for (let i = 0; i < 3; i++) {  // the service occasionally drops a connection
-      try { await run(cmd[0], args); return mp3; } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); }
+      try {
+        if (py) {
+          // word boundaries come from the library; a failure here falls through to the plain CLI
+          const txt = tmp + ".txt", json = tmp + ".json";
+          fs.writeFileSync(txt, text);
+          try {
+            await run(py[0], [...py.slice(1), path.join(HERE, "edge_words.py"), voice.voice, pct(voice.rate), voice.pitch || "", txt, mp3, json]);
+            return { file: mp3, words: JSON.parse(fs.readFileSync(json, "utf8")) };
+          } catch (e) { lastErr = e; }
+        }
+        await run(cmd[0], args); return mp3;
+      } catch (e) { lastErr = e; await new Promise((r) => setTimeout(r, 800 * (i + 1))); }
     }
     throw lastErr;
   },
@@ -77,21 +110,42 @@ export const backends = {
   },
 };
 
-// Synthesize one line, cached by (backend, voice, rate, pitch, text).
+// Synthesize one line, cached by (backend, voice, rate, pitch, text). Returns the trimmed wav,
+// its duration and, when the backend reports them (edge), word boundaries relative to the
+// trimmed wav: [{text, start, end}]. Other backends return words: null (timing is estimated).
 export async function synth(text, voice, cacheDir) {
   const be = backends[voice.backend];
   if (!be) throw new Error(`unknown TTS backend "${voice.backend}" (use ${Object.keys(backends)})`);
   mkdirp(cacheDir);
   const key = hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text);
   const wav = path.join(cacheDir, `${key}.wav`);
-  if (!fs.existsSync(wav)) {
+  const wordsFile = path.join(cacheDir, `${key}.words.json`);
+  if (!fs.existsSync(wav) || !fs.existsSync(wordsFile)) {
     const tmp = path.join(cacheDir, `${key}.tmp`);
-    const src = await be({ text, tmp, voice });
+    const res = await be({ text, tmp, voice });
+    const src = typeof res === "string" ? res : res.file;
+    let words = typeof res === "string" ? null : res.words;
     await toWav(src, wav + ".part.wav");
+    if (words?.length) {
+      // the wav loses its leading silence; shift the boundaries by what was cut
+      const head = tmp + ".head.wav";
+      await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-af", TRIM_START, "-ar", "48000", "-ac", "1", head]);
+      const cut = Math.max(0, probeDuration(src) - probeDuration(head));
+      const dur = probeDuration(wav + ".part.wav");
+      words = shiftWords(words, cut, dur);
+    }
     fs.renameSync(wav + ".part.wav", wav);
+    fs.writeFileSync(wordsFile, JSON.stringify(words?.length ? words : null));
     for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${key}.tmp`)) fs.rmSync(path.join(cacheDir, f), { force: true });
   }
-  return { wav, duration: probeDuration(wav) };
+  let words = null;
+  try { words = JSON.parse(fs.readFileSync(wordsFile, "utf8")); } catch {}
+  return { wav, duration: probeDuration(wav), words };
+}
+
+export function shiftWords(words, cut, dur) {
+  const r = (x) => Math.round(Math.min(dur, Math.max(0, x - cut)) * 1000) / 1000;
+  return words.map((w) => ({ text: w.text, start: r(w.start), end: r(w.end) }));
 }
 
 // Synthesize all lines; if the primary backend fails anywhere, redo everything with the

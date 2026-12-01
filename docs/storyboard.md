@@ -32,7 +32,8 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `safeZones` | built-in | extra or overridden platform zones: `{tiktok: [{name, x, y, w, h}]}` in a 1080×1920 (or 1080×1080) frame |
 | `terminal` | | `{engine: vhs}` renders every terminal scene with vhs |
 | `motion` | from style | `{ease: expo, spring, quint; stagger: 3–6 frames; enter: {rise, scale, duration}; background: {drift, grade, grain, vignette}; stillZoom}` |
-| `captions` | burn + srt + vtt | `{burn, srt, vtt, maxChars, persistent, offset (fraction of height to lift them), style: {scale, background, color, font, weight, stroke, uppercase}}`; `captions: false` turns off burn-in |
+| `captions` | burn + srt + vtt | `{burn, srt, vtt, maxChars, persistent, offset (fraction of height to lift them), words, style: {scale, background, color, font, weight, stroke, uppercase}}`; `captions: false` turns off burn-in |
+| `captions.words` | from style | word-level captions: `highlight` (current word lit, upcoming words dimmed), `pop` or `{mode: pop, max: 1–3}` (a few words at a time), `false`. Options: `{mode, max, color, background, dim: 0–1, scale}`. Timing: edge-tts word boundaries, estimated for other voices. `--word-captions highlight\|pop\|off` overrides it. `<name>.words.vtt` is always written |
 | `music` | | `{file, volume: 0.18, duck: true, ratio, threshold}` or just a path; bring your own track |
 | `outputs` | `16x9` | `{formats: [16x9, 9x16, 1x1, 4x5 or {aspect, fit: blur or crop, focus: 0..1, platforms: [tiktok, reels, shorts] or false}], thumbnail: {scene, at}, gif: {scene, start, duration, width, fps}, chapters, dir}`; use `false` to skip one |
 | `check` | secrets on | `{forbid: [word, /regex/i], expect: [text], secrets, ocr: auto/true/false, sampleEvery: 1, preflightTimeout: 8, ignoreConsole: [regex]}` |
@@ -157,7 +158,7 @@ Offline `say` voices: Samantha (en), Yuna (ko).
 | `look`, `chrome`, `sfx`, `frame`, `pops` | see the top-level table |
 | `vhs` | default vhs settings for terminal scenes, e.g. `{theme: Homebrew}` |
 | `transition` | `{type, duration}` |
-| `captions` | `{persistent, maxChars, offset, style: {scale, background, color, weight, font, stroke, uppercase}}` |
+| `captions` | `{persistent, maxChars, offset, words: highlight or {mode: pop, max}, style: {scale, background, color, weight, font, stroke, uppercase}}` |
 | `cursor` | `{speed, size}` |
 | `zoom` | `{scale, ms}`: the default intensity for `zoom:` actions |
 | `music` | `{volume, ratio}`: a higher ratio ducks more |

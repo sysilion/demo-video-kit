@@ -50,7 +50,7 @@ Rules of thumb: pick by **audience and tone** first, then by content. A diagram-
 | `keynote` | black (or `theme: {preset: light}` near-white), large light-weight type, 1.0s fades through black, 1.6s entrances, browser pages centred at 80% | Andrew / InJoon, ×0.96 |
 | `news-brief` | navy desk, red label, headline bar with the current chapter, scrolling ticker (`ticker:` items), captions lifted above it, slide-up cuts, soft blip SFX | Christopher / InJoon, ×1.06 |
 | `retro-terminal` | green phosphor, glow, scanlines and flicker, typewriter titles, green-tinted browser pages, vhs `Homebrew` theme, pixelize transitions | Brian / InJoon, ×1.00 |
-| `meme-shorts` | 1080×1920, black top bar with the chapter, outlined white captions, spring pops with zoom punch, emoji stickers, zoom-in cuts, SFX | Emma / SunHi, ×1.14 |
+| `meme-shorts` | 1080×1920, black top bar with the chapter, outlined white captions that pop 1–3 words at a time, spring pops with zoom punch, emoji stickers, zoom-in cuts, SFX | Emma / SunHi, ×1.14 |
 
 Sound effects (`sfx:`) are synthesized with ffmpeg at build time, so no audio files ship with the kit. They are: `pop`, `whoosh`, `ding`, `blip` and `click`. Turn them off with `sfx: false`, per scene with `sfx: false`, or per pop with `{sfx: false}`.
 

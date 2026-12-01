@@ -176,12 +176,114 @@ export async function renderCaptionPNGs(browser, cues, size, dir, style = {}, { 
   return out;
 }
 
+// Word-highlighted captions: every caption chunk is rendered once per word (the same box, a
+// different word lit), as full-width transparent strips. The strips form one image sequence
+// (ffconcat with durations), so ffmpeg overlays a single caption track however many words there are.
+//   words: {mode: highlight | pop, color, background, dim, scale}
+export async function renderWordCaptions(browser, cues, size, dir, style = {}, words = {}, { maxWidth, total } = {}) {
+  fs.rmSync(dir, { recursive: true, force: true });
+  mkdirp(dir);
+  const pop = words.mode === "pop";
+  const fs_ = Math.round(Math.min(size.w, size.h) * (style.scale ?? 1) * (pop ? 1.25 : 1) * (size.w > size.h ? 0.034 : size.w === size.h ? 0.042 : 0.046));
+  const stripH = Math.round(fs_ * (pop ? 3.4 : 5));
+  const limit = Math.round(Math.min(size.w * 0.86, maxWidth ?? Infinity));
+  const ctx = await browser.newContext({ viewport: { width: size.w, height: stripH }, deviceScaleFactor: 1 });
+  const page = await ctx.newPage();
+  const stroke = style.stroke ? `-webkit-text-stroke:${Math.max(2, Math.round(fs_ * 0.1))}px ${style.stroke};paint-order:stroke fill;text-shadow:0 ${Math.round(fs_ * 0.06)}px 0 ${style.stroke};` : "";
+  const hl = words.color || "#ffd84d";
+  const dim = words.dim ?? (style.stroke ? 1 : 0.62);
+  const grow = words.scale ?? (pop ? 1.12 : 1);
+  await page.setContent(`<html><head><style>
+    html,body{margin:0;background:transparent;height:100%}
+    body{display:flex;align-items:flex-end;justify-content:center}
+    #c{display:inline-block;max-width:${limit}px;padding:${Math.round(fs_ * 0.38)}px ${Math.round(fs_ * 0.8)}px;border-radius:${Math.round(fs_ * 0.4)}px;
+      background:${style.background || "rgba(8,8,12,.78)"};color:${style.color || "#fff"};text-align:center;
+      font:${style.weight || 650} ${fs_}px/1.38 ${style.font || `"Pretendard","Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",ui-sans-serif,system-ui,-apple-system,sans-serif`};
+      word-break:keep-all;letter-spacing:-.005em;text-shadow:0 1px 2px rgba(0,0,0,.5);${stroke}${style.uppercase ? "text-transform:uppercase;" : ""}}
+    .w{display:inline-block;white-space:nowrap;border-radius:${Math.round(fs_ * 0.18)}px}
+    .w.todo{opacity:${dim}}
+    .w.on{color:${hl};${words.background ? `background:${words.background};box-shadow:0 0 0 ${Math.round(fs_ * 0.12)}px ${words.background};` : ""}transform:scale(${grow})}
+    #c.punch{transform:scale(1.1);transform-origin:50% 100%}
+  </style></head><body><div id="c"></div></body></html>`);
+  await page.evaluate(() => document.fonts.ready);
+  const blank = path.join(dir, "blank.png");
+  await page.evaluate(() => { document.getElementById("c").style.visibility = "hidden"; });
+  await page.screenshot({ path: blank, omitBackground: true });
+  await page.evaluate(() => { document.getElementById("c").style.visibility = ""; });
+
+  const states = [];   // {png, start}
+  const out = [];
+  let n = 0;
+  const shot = async (start) => {
+    const f = path.join(dir, `w${String(n++).padStart(5, "0")}.png`);
+    await page.screenshot({ path: f, omitBackground: true });
+    states.push({ png: f, start });
+  };
+  let prevEnd = 0;
+  for (const cue of cues) {
+    if (!cue.words?.length || cue.end <= cue.start) continue;
+    // build the box once; shrink the font until it fits (keep-all can refuse to wrap)
+    const box = await page.evaluate(([ws, limit, base]) => {
+      const c = document.getElementById("c");
+      c.textContent = ""; c.className = "";
+      let line = 0;
+      ws.forEach((w, i) => {
+        if (w.line !== line) { c.appendChild(document.createElement("br")); line = w.line; }
+        const s = document.createElement("span");
+        s.className = "w"; s.textContent = w.text; s.dataset.i = i;
+        c.appendChild(s);
+        if (w.glue) c.appendChild(document.createTextNode(w.glue));
+      });
+      let fsz = base;
+      c.style.fontSize = fsz + "px";
+      while (c.getBoundingClientRect().width > limit + 1 && fsz > base * 0.6) { fsz *= 0.94; c.style.fontSize = fsz + "px"; }
+      const r = c.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    }, [cue.words, limit, fs_]);
+    if (cue.start > prevEnd + 0.02) states.push({ png: blank, start: prevEnd });
+    for (let i = 0; i < cue.words.length; i++) {
+      const start = Math.max(i === 0 ? cue.start : cue.words[i].start, cue.start);
+      if (start >= cue.end) break;
+      await page.evaluate(([i, punch]) => {
+        const c = document.getElementById("c");
+        c.className = punch ? "punch" : "";
+        c.querySelectorAll(".w").forEach((s, k) => { s.className = "w" + (k === i ? " on" : k > i ? " todo" : ""); });
+      }, [i, pop && i === 0]);
+      await shot(start);
+      if (pop && i === 0) {   // two-frame punch-in, then settle
+        const settle = Math.min(start + 0.07, cue.end, cue.words[1]?.start ?? Infinity);
+        if (settle > start + 0.03) { await page.evaluate(() => { document.getElementById("c").className = ""; }); await shot(settle); }
+      }
+    }
+    prevEnd = cue.end;
+    out.push({ text: cue.text, start: cue.start, end: cue.end, w: box.w, h: box.h });
+  }
+  await ctx.close();
+  states.push({ png: blank, start: prevEnd });
+  const seq = [];
+  for (const st of [{ png: blank, start: 0 }, ...states].sort((a, b) => a.start - b.start)) {
+    const last = seq[seq.length - 1];
+    if (last && st.start <= last.start + 1e-4) seq[seq.length - 1] = st;   // same instant: the later state wins
+    else if (!last || last.png !== st.png) seq.push(st);
+  }
+  const end = Math.max(total ?? 0, prevEnd + 0.5);
+  let text = "ffconcat version 1.0\n";
+  seq.forEach((s, i) => {
+    const d = Math.max(0.001, (seq[i + 1]?.start ?? end) - s.start);
+    text += `file '${s.png}'\nduration ${d.toFixed(4)}\n`;
+  });
+  text += `file '${blank}'\n`;   // the concat demuxer needs the last file repeated to honour its duration
+  const concat = path.join(dir, "words.ffconcat");
+  fs.writeFileSync(concat, text);
+  return { concat, h: stripH, cues: out, states: seq.length };
+}
+
 export function captionCuesFor(cues, cols) {
   return cues.filter((c) => c.text).flatMap((c) => chunkCue(c, cols, 2));
 }
 
 // Final file for one aspect ratio: layout + burned captions + audio + chapters.
-export async function renderFormat({ master, audio, out, size, layout, captions, chapterMeta, fast, workDir, fps }) {
+export async function renderFormat({ master, audio, out, size, layout, captions, captionTrack, chapterMeta, fast, workDir, fps }) {
   const inputs = ["-i", master, "-i", audio];
   let graph = `[0:v]${layout.filter ? layout.filter + "," : ""}format=yuv420p[base]`;
   // Layouts that contain their own labelled graph need a different join.
@@ -193,8 +295,15 @@ export async function renderFormat({ master, audio, out, size, layout, captions,
     graph += `;${prev}[${i + 2}:v]overlay=x=(W-w)/2:y=H-h-${layout.captionBottom}:enable='between(t,${c.start.toFixed(3)},${c.end.toFixed(3)})'${lbl}`;
     prev = lbl;
   });
+  let extra = (captions || []).length;
+  if (captionTrack) {   // one image-sequence input for all word-highlight states
+    inputs.push("-f", "concat", "-safe", "0", "-i", captionTrack.concat);
+    graph += `;[${2 + extra}:v]fps=${fps},format=rgba[capw];${prev}[capw]overlay=x=0:y=H-h-${layout.captionBottom}:eof_action=pass[cw]`;
+    prev = "[cw]";
+    extra++;
+  }
   const meta = chapterMeta ? ["-i", chapterMeta] : [];
-  const metaIdx = 2 + (captions || []).length;
+  const metaIdx = 2 + extra;
   const graphFile = path.join(workDir, path.basename(out) + ".filter");
   fs.writeFileSync(graphFile, graph);
   await run("ffmpeg", ["-y", "-v", "error", ...inputs, ...meta, ...filterScriptArgs(graphFile),

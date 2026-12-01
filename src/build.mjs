@@ -14,8 +14,8 @@ import { launchBrowser, popTime, preflightScene, recordScene } from "./record.mj
 import { ensureSfx, sfxEvents } from "./sfx.mjs";
 import { canvasColor } from "./styles.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
-  renderCaptionPNGs, renderFormat, thumbnail } from "./compose.mjs";
-import { toSRT, toVTT } from "./captions.mjs";
+  renderCaptionPNGs, renderFormat, renderWordCaptions, thumbnail } from "./compose.mjs";
+import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./captions.mjs";
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
@@ -103,7 +103,7 @@ async function narrate(sb, scenes, log, work) {
   for (const s of scenes) {
     const r = results.slice(k, k + s.lines.length); k += s.lines.length;
     const { cues, audio } = buildCues(r.map((x) => x.duration), { lead: s.lead ?? sb.timing.lead, gap: s.gap ?? sb.timing.gap });
-    narr[s.id] = { audio, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption, said: s.lines[i].say, wav: r[i].wav })) };
+    narr[s.id] = { audio, cues: cues.map((c, i) => ({ ...c, text: s.lines[i].caption, said: s.lines[i].say, wav: r[i].wav, words: r[i].words })) };
   }
   fs.writeFileSync(path.join(work, "narration.json"), JSON.stringify({ voice, narr }, null, 2));
   return { narr, voice };
@@ -258,7 +258,6 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const { use, narr, voice, recs } = run_;
     scenes = use;
 
-    log("4/6 assemble");
     const fps = sb.video.fps;
     const durations = scenes.map((s) => recs[s.id].duration);
     const wantX = scenes.slice(0, -1).map((s) => (s.transition.type === "none" || isPreview ? 1 / fps : s.transition.duration));
@@ -306,6 +305,14 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const srtCues = captionCuesFor(placed, sb.captions.maxChars);
     if (sb.captions.srt !== false) fs.writeFileSync(`${stem}.srt`, toSRT(srtCues)), (outputs.files.srt = `${stem}.srt`);
     if (sb.captions.vtt !== false) fs.writeFileSync(`${stem}.vtt`, toVTT(srtCues)), (outputs.files.vtt = `${stem}.vtt`);
+    // word-timed VTT (karaoke cues): real edge-tts word boundaries, estimated for other voices
+    const wordsCfg = wordsConfig(sb.captions.words);
+    const timedBy = placed.some((c) => c.words?.length) ? "tts word boundaries" : "estimated";
+    if (sb.captions.vtt !== false && placed.length) {
+      fs.writeFileSync(`${stem}.words.vtt`, toWordVTT(placed.flatMap((c) => wordCues(c, sb.captions.maxChars, 2, { lang: sb.lang }))));
+      outputs.files.wordsVtt = `${stem}.words.vtt`;
+    }
+    if (wordsCfg && sb.captions.burn !== false) log(`   captions: word ${wordsCfg.mode}${wordsCfg.mode === "pop" ? ` (≤${wordsCfg.max} words)` : ""}, timing from ${timedBy}`);
 
     // chapters
     const chs = makeChapters(scenes, tl.starts, total, { minLength: sb.outputs.chapters?.minLength ?? (isPreview || target && target < 60 ? 0 : 10) });
@@ -330,11 +337,16 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       if (area.bottom) layout.captionBottom = Math.max(layout.captionBottom, area.bottom);
       // styles with bottom furniture (a news ticker) lift captions on the master aspect
       if (sb.captions.offset && fmt.aspect === mAspect) layout.captionBottom = Math.max(layout.captionBottom, Math.round(size.h * sb.captions.offset));
-      let caps = [];
+      let caps = [], track = null;
       if (sb.captions.burn !== false && placed.length) {
-        const cols = Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1) * (mAspect === "9x16" ? 1.6 : 1) / (sb.captions.style?.scale ?? 1) ** 0.5);
-        caps = await renderCaptionPNGs(browser, captionCuesFor(placed, Math.max(14, Math.min(cols, 60))), size, path.join(work, `caps-${fmt.aspect}`), sb.captions.style,
-          { maxWidth: zones.length ? area.maxWidth : undefined });
+        const cols = Math.max(14, Math.min(60, Math.round(sb.captions.maxChars * (size.w < size.h ? 0.62 : size.w === size.h ? 0.8 : 1) * (mAspect === "9x16" ? 1.6 : 1) / (sb.captions.style?.scale ?? 1) ** 0.5)));
+        const capDir = path.join(work, `caps-${fmt.aspect}`);
+        const copts = { maxWidth: zones.length ? area.maxWidth : undefined };
+        if (wordsCfg) {
+          const wc = placed.flatMap((c) => (wordsCfg.mode === "pop" ? popCues(c, wordsCfg.max, Math.round(cols * 0.5), { lang: sb.lang }) : wordCues(c, cols, 2, { lang: sb.lang })));
+          track = await renderWordCaptions(browser, wc, size, capDir, sb.captions.style, wordsCfg, { ...copts, total });
+          caps = track.cues;
+        } else caps = await renderCaptionPNGs(browser, captionCuesFor(placed, cols), size, capDir, sb.captions.style, copts);
       }
       if (zones.length) {
         const geom = layoutFor(fmt, size, sb.video).geom;
@@ -347,7 +359,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         }
       }
       const file = fmt.aspect === mAspect ? `${stem}.mp4` : `${stem}-${fmt.aspect}.mp4`;
-      await renderFormat({ master, audio, out: file, size, layout, captions: caps, chapterMeta, fast, workDir: work, fps });
+      await renderFormat({ master, audio, out: file, size, layout, captions: track ? [] : caps, captionTrack: track, chapterMeta, fast, workDir: work, fps });
       outputs.files[fmt.aspect] = file;
       log(`   ${fmt.aspect.padEnd(5)} ${size.w}x${size.h}  ${file}`);
     }

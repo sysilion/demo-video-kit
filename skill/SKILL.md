@@ -46,8 +46,9 @@ dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang 
    - estimated timing that runs too long or too short
 
    Fix the storyboard and re-run `dvk review` until the sheet is clean. Only then render.
+   Word captions: `meme-shorts` pops 1–3 words at a time and `dev-explainer-kr` highlights the spoken word. For any other style add `captions: {words: highlight}` (or `pop`), or pass `--word-captions highlight|pop|off`. Use `pop` only for 9:16 cuts with short lines.
 6. **Preview fast** if motion needs checking: `dvk preview <scene-id>` renders at half resolution.
-7. **Build.** Run `dvk build [--lang all] [--style X] [--duration 30 | --variants 15,30,60]`. The order is: pre-flight, then narration, then recording, then assembly, then the check. Outputs go to `out/<name>/<lang>[-style][-Ns]/`: `<name>.mp4`, `-9x16.mp4`, `-1x1.mp4`, `.srt`/`.vtt`, `.thumbnail.png`, `.preview.gif`, `.chapters.txt`, `report.json`.
+7. **Build.** Run `dvk build [--lang all] [--style X] [--duration 30 | --variants 15,30,60]`. The order is: pre-flight, then narration, then recording, then assembly, then the check. Outputs go to `out/<name>/<lang>[-style][-Ns]/`: `<name>.mp4`, `-9x16.mp4`, `-1x1.mp4`, `.srt`/`.vtt`/`.words.vtt`, `.thumbnail.png`, `.preview.gif`, `.chapters.txt`, `report.json`.
 8. **Check.** The build fails on a secret, a forbidden word, missing expected text, or text or captions inside a short-form safe zone. To re-run the check alone: `dvk check`. Never ship a video that failed the check.
 9. **Report.** Give the absolute paths of the MP4s and the review sheet, the per-scene table and the total from the build log, and anything in `report.json` under `length.notes` or `safeZones`.
 
