@@ -4,7 +4,6 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import YAML from "yaml";
 import { analyzeChanges, clampDuration, parseTarget, postComment, prDemo, prMarkdown, prStoryboard, readDiff } from "../src/pr.mjs";
 import { loadStoryboard, normalize } from "../src/storyboard.mjs";
 import { preflight, serveStatic } from "../src/build.mjs";

@@ -11,13 +11,13 @@ import { estimateActions } from "./planner.mjs";
 import { synthAll } from "./tts/index.mjs";
 import { formatSize, layoutFor } from "./compose.mjs";
 import { captionArea, zonesFor } from "./safezones.mjs";
-import { fmtClock, mkdirp, sleep } from "./util.mjs";
+import { cachePath, firstLine, fmtClock, mkdirp, run, sleep } from "./util.mjs";
 
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 
 // Estimated per-scene timing from cached TTS durations and action estimates.
 export async function estimateTimeline(sb, scenes, { tts = true } = {}) {
-  const cache = path.join(sb.baseDir, ".dvk-cache", "tts");
+  const cache = cachePath(sb.baseDir, "tts");
   const out = [];
   for (const s of scenes) {
     let durs = s.lines.map((l) => Math.max(1, l.say.length / (sb.lang.startsWith("ko") ? 7 : 15)));
@@ -58,7 +58,6 @@ async function stillsFor(browser, scene, sb, { resolveUrl, termSteps, dir, probl
   };
   if (scene.type === "video") {
     // first / middle / last frame of the clip
-    const { run } = await import("./util.mjs");
     for (const [k, at] of [["in", (scene.start || 0) + 0.05], ["key", (scene.start || 0) + 2], ["out", null]]) {
       const f = path.join(dir, `${scene.id}-${k}.jpg`);
       const args = at == null ? ["-sseof", "-0.2"] : ["-ss", String(at)];
@@ -96,7 +95,7 @@ async function stillsFor(browser, scene, sb, { resolveUrl, termSteps, dir, probl
         await sleep(250);
         await shot(page, "out");
       } catch (e) {
-        problems.push({ scene: scene.id, message: `step ${(actx.step?.index ?? 0) + 1} (${actx.step?.verb}): ${e.message.split("\n")[0]}` });
+        problems.push({ scene: scene.id, message: `step ${(actx.step?.index ?? 0) + 1} (${actx.step?.verb}): ${firstLine(e)}` });
         if (!shots.key) await shot(page, "key");
         await shot(page, "out");
       }

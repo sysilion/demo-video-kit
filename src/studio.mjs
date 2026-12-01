@@ -16,7 +16,7 @@ import { estimateActions } from "./planner.mjs";
 import { cachedDuration, mockDuration } from "./tts/index.mjs";
 import { PRESETS, loadCustomStyles } from "./styles.mjs";
 import { isLangMap } from "./translate.mjs";
-import { mkdirp, run } from "./util.mjs";
+import { cachePath, firstLine, firstMp4, mkdirp, readJson, run } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const VARIANTS = ["short", "medium", "long"];
@@ -61,7 +61,7 @@ export function applySceneEdit(doc, index, edit, lang) {
 
 // --- timeline estimate without synthesis (live preview) --------------------------------------
 export function quickEstimate(sb) {
-  const cache = path.join(sb.baseDir, ".dvk-cache", "tts");
+  const cache = cachePath(sb.baseDir, "tts");
   let guessed = 0;
   const scenes = sb.scenes.map((s) => {
     const durs = s.lines.map((l) => { const d = cachedDuration(l.say, sb.voice, cache); if (d == null) guessed++; return d ?? mockDuration(l.say, sb.voice.rate); });
@@ -93,12 +93,10 @@ export async function studio(file, { port = 4173, lang, log = console.log, deps 
     const sb = loadWith(doc, l);
     const raw = doc.toJS();
     const dir = outDir(sb, { target: sb.length });
-    let report = null, qa = null;
-    try { report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8")); } catch {}
-    try { qa = JSON.parse(fs.readFileSync(path.join(dir, "qa.json"), "utf8")); } catch {}
+    const report = readJson(path.join(dir, "report.json")), qa = readJson(path.join(dir, "qa.json"));
     const est = quickEstimate(sb);
     const rel = (f) => (f && fs.existsSync(f) && path.resolve(f).startsWith(dir + path.sep) ? `/media/${path.relative(dir, f).split(path.sep).map(encodeURIComponent).join("/")}` : null);
-    const main = report && Object.values(report.files || {}).find((f) => String(f).endsWith(".mp4"));
+    const main = report && firstMp4(report.files);
     let custom = {};
     try { custom = loadCustomStyles(raw.styles, sb.baseDir); } catch {}
     return {
@@ -139,7 +137,7 @@ export async function studio(file, { port = 4173, lang, log = console.log, deps 
         const id = decodeURIComponent(url.pathname.slice("/api/thumb/".length));
         const report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8"));
         const sc = report.scenes.find((x) => x.id === id);
-        const main = Object.values(report.files).find((f) => String(f).endsWith(".mp4"));
+        const main = firstMp4(report.files);
         if (!sc || !/^[\w-]+$/.test(id)) { res.writeHead(404).end(); return; }
         const out = path.join(mkdirp(path.join(dir, "work", "thumbs")), `${id}-${Date.parse(report.built) || 0}.jpg`);
         if (!fs.existsSync(out)) await run("ffmpeg", ["-y", "-v", "error", "-ss", (sc.start + Math.min(sc.duration * 0.6, 2.5)).toFixed(2), "-i", main, "-frames:v", "1", "-vf", "scale=320:-2", out]);
@@ -188,13 +186,13 @@ export async function studio(file, { port = 4173, lang, log = console.log, deps 
           push(body.scene ? `re-rendering "${body.scene}" (unchanged scenes come from the cache)` : "building");
           build(sb, { log: push, cache: true, check: body.check === true, qa: true })
             .then((r) => { mine.result = { total: r.total, recorded: r.cache?.recorded || [], reused: r.cache?.reused || [], upToDate: !!r.cache?.upToDate, qa: r.qa ? { score: r.qa.score } : null }; })
-            .catch((e) => { mine.error = e.message.split("\n")[0]; push(`✗ ${e.message}`); })
+            .catch((e) => { mine.error = firstLine(e); push(`✗ ${e.message}`); })
             .finally(() => { mine.running = false; mine.done = true; });
           return json(res, 202, { started: true, id: job.id });
         }
       }
       res.writeHead(404).end("not found");
-    } catch (e) { json(res, 400, { error: e.message.split("\n")[0] }); }
+    } catch (e) { json(res, 400, { error: firstLine(e) }); }
   });
   await new Promise((resolve, reject) => { srv.once("error", reject); srv.listen(port, "127.0.0.1", resolve); });
   const url = `http://127.0.0.1:${srv.address().port}/`;

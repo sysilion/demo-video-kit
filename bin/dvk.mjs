@@ -15,7 +15,7 @@ import { PRESETS } from "../src/styles.mjs";
 import { addShortVariants } from "../src/shorten.mjs";
 import { pronounce } from "../src/storyboard.mjs";
 import { listVoices } from "../src/tts/index.mjs";
-import { has } from "../src/util.mjs";
+import { cachePath, has } from "../src/util.mjs";
 import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
 import { runQa } from "../src/qa.mjs";
 import { autoTranslate, translateFile, TranslateError } from "../src/translate.mjs";
@@ -242,7 +242,7 @@ async function main() {
       const mode = flags["auto-variants"] ?? sb.lengthOpts.autoVariants;
       if (mode && mode !== "off") {
         scenes = scenes.map((s) => ({ ...s }));
-        await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "llm"), log: console.log,
+        await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: cachePath(sb.baseDir, "llm"), log: console.log,
           authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
       }
       // terminal output size matters for the estimate; use declared output only (no command runs here)

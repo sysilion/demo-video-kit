@@ -8,7 +8,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import readline from "node:readline";
-import { fmtClock } from "./util.mjs";
+import { firstMp4, fmtClock, readJson } from "./util.mjs";
 
 export class PublishError extends Error {}
 export const PRIVACY = ["private", "unlisted", "public"];
@@ -47,7 +47,7 @@ export function buildMetadata(sb, { report, chaptersText = "", overrides = {} } 
   const description = clip(p.description || [hook, lines.length > 2 ? plain(lines.slice(2, 5).join(" ")) : "", p.link || "",
     yt.length ? yt.map((c) => `${fmtClock(c.start)} ${c.title}`).join("\n") : "", hashtags.join(" ")].filter(Boolean).join("\n\n"), 4900);
   const files = report?.files || {};
-  const video = files["16x9"] || Object.values(files).find((f) => String(f).endsWith(".mp4")) || null;
+  const video = files["16x9"] || firstMp4(files) || null;
   const xText = clip(p.x?.text || [title === hook ? title : `${title}: ${hook}`, p.link || ""].filter(Boolean).join(" "), 280);
   return { title, description, tags, chapters: yt, allChapters: chapters, language: sb.lang, duration: total, video, thumbnail: files.thumbnail || null, captions: files.srt || null,
     privacy: PRIVACY.includes(p.privacy) ? p.privacy : "private", categoryId: String(p.youtube?.categoryId ?? p.categoryId ?? "28"), madeForKids: !!p.madeForKids, x: { text: xText, video: p.x?.video || video } };
@@ -92,8 +92,7 @@ function saveToken(file, t) {
 export async function youtubeToken({ client, dir = cfgDir(), fetchImpl = fetch, log = console.log, sleep = (ms) => new Promise((r) => setTimeout(r, ms)), now = Date.now, scope = process.env.DVK_YOUTUBE_SCOPE || YT_SCOPE } = {}) {
   if (!client) throw new PublishError("YouTube upload needs an OAuth client of type \"TVs and Limited Input devices\" from the Google Cloud console (free): set DVK_YOUTUBE_CLIENT_ID and DVK_YOUTUBE_CLIENT_SECRET, or save it as ~/.config/dvk/youtube-client.json");
   const file = path.join(dir, "youtube-token.json");
-  let tok = null;
-  try { tok = JSON.parse(fs.readFileSync(file, "utf8")); } catch {}
+  let tok = readJson(file);
   if (tok?.access_token && tok.expires_at > now() + 60000) return tok.access_token;
   if (tok?.refresh_token) {
     const r = await post(fetchImpl, GOOGLE.token, { client_id: client.id, client_secret: client.secret, refresh_token: tok.refresh_token, grant_type: "refresh_token" });
@@ -150,8 +149,7 @@ export function oauth1Header(method, url, params, creds, { nonce = crypto.random
 }
 
 export function xCredentials({ env = process.env, dir = cfgDir() } = {}) {
-  let j = {};
-  try { j = JSON.parse(fs.readFileSync(path.join(dir, "x.json"), "utf8")); } catch {}
+  const j = readJson(path.join(dir, "x.json"), {});
   const c = { key: env.X_API_KEY || j.api_key, secret: env.X_API_SECRET || j.api_secret, token: env.X_ACCESS_TOKEN || j.access_token, tokenSecret: env.X_ACCESS_SECRET || j.access_secret };
   return c.key && c.secret && c.token && c.tokenSecret ? c : null;
 }
@@ -199,8 +197,7 @@ export async function publish(sb, opts = {}) {
   const targets = { youtube: !!opts.youtube, x: !!opts.x };
   if (!targets.youtube && !targets.x) throw new PublishError("usage: dvk publish [storyboard] --youtube | --x [--privacy private|unlisted|public] [--dry-run] [--yes]");
   if (opts.privacy && !PRIVACY.includes(opts.privacy)) throw new PublishError(`--privacy must be one of ${PRIVACY.join(", ")}`);
-  let report = null;
-  try { report = JSON.parse(fs.readFileSync(path.join(opts.dir, "report.json"), "utf8")); } catch {}
+  const report = readJson(path.join(opts.dir, "report.json"));
   let chaptersText = "";
   try { chaptersText = fs.readFileSync(report.files.chapters, "utf8"); } catch {}
   const meta = buildMetadata(sb, { report, chaptersText, overrides: opts.privacy ? { privacy: opts.privacy } : {} });

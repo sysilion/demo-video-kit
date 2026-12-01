@@ -2,7 +2,6 @@
 import fs from "node:fs";
 import http from "node:http";
 import path from "node:path";
-import { spawn } from "node:child_process";
 import { buildCues, chapters as makeChapters, placeCues, timeline, round } from "./timing.mjs";
 import { estimateActions, plan } from "./planner.mjs";
 import { addShortVariants } from "./shorten.mjs";
@@ -18,7 +17,7 @@ import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, 
 import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./captions.mjs";
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
-import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
+import { cachePath, firstLine, firstMp4, fmtClock, mkdirp, probeDuration, readJson, sh } from "./util.mjs";
 import { exportTimeline } from "./export.mjs";
 import { runQa } from "./qa.mjs";
 import { atRate, lineKey, prepareRecorded } from "./voice.mjs";
@@ -97,8 +96,6 @@ export function captureTerminal(scene, sb) {
   });
 }
 
-const TTS_CACHE = (sb) => path.join(sb.baseDir, ".dvk-cache", "tts");
-
 // Lines spoken by the user (voice: recorded) come from their recording; the rest is synthesized.
 // One synthAll call covers every TTS line, so a fallback voice applies to the whole video.
 export async function speak(sb, pairs, recorded, opts = {}) {
@@ -110,7 +107,7 @@ export async function speak(sb, pairs, recorded, opts = {}) {
   }
   let voice = sb.voice;
   if (tts.length) {
-    const r = await synthAll(tts.map((i) => pairs[i].line.say), sb.voice, TTS_CACHE(sb), opts);
+    const r = await synthAll(tts.map((i) => pairs[i].line.say), sb.voice, cachePath(sb.baseDir, "tts"), opts);
     tts.forEach((i, k) => { res[i] = r.results[k]; });
     voice = r.voice;
   }
@@ -123,7 +120,7 @@ async function narrate(sb, scenes, log, work, recorded) {
   const own = recorded ? pairs.filter((p) => recorded.has(lineKey(p.scene.id, p.line.text))).length : 0;
   log(`2/6 narration: ${pairs.length} lines${own ? `, ${own} in your recorded voice${own < pairs.length ? `, ${pairs.length - own}` : ""}` : ""}${own < pairs.length ? ` via ${sb.voice.backend} (${sb.voice.voice}${sb.voice.rate !== 1 ? `, rate ×${sb.voice.rate.toFixed(2)}` : ""})` : ""}`);
   const { results, voice } = await speak(sb, pairs, recorded, {
-    onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${e.message.split("\n")[0]}); falling back to ${fb.backend} (${fb.voice})`),
+    onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${firstLine(e)}); falling back to ${fb.backend} (${fb.voice})`),
   });
   if (voice.backend === "mock" && own < pairs.length) log("   ! narration is a silent placeholder (mock TTS): timing and captions are estimated");
   let k = 0;
@@ -236,7 +233,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
   const mode = autoVariants ?? sb.lengthOpts.autoVariants;
   if (target && mode && mode !== "off") {
     scenes = scenes.map((s) => ({ ...s }));
-    await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "llm"), log,
+    await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: cachePath(sb.baseDir, "llm"), log,
       authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
   }
 
@@ -258,10 +255,10 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
   const bs = !isPreview && sb.music?.beatSync;
   if (bs) {
     try {
-      const a = analyzeBeats(sb.music.file, { cacheDir: path.join(sb.baseDir, ".dvk-cache", "beats"), meter: bs.meter });
+      const a = analyzeBeats(sb.music.file, { cacheDir: cachePath(sb.baseDir, "beats"), meter: bs.meter });
       if (a.beats.length >= 4) { beat = { ...bs, analysis: a, grid: beatGrid(a, 3600) }; log(`   music: ${a.bpm} BPM, ${a.beats.length} beats in ${a.duration.toFixed(1)}s (${a.engine}); cuts snap to the beat within ±${Math.round(bs.window * 1000)} ms`); }
       else warn(`beat sync: no steady beat found in ${path.basename(sb.music.file)}; cuts stay where they are`);
-    } catch (e) { warn(`beat sync skipped: ${e.message.split("\n")[0]}`); }
+    } catch (e) { warn(`beat sync skipped: ${firstLine(e)}`); }
   }
   const xOf = (s) => (s.transition.type === "none" ? 1 / sb.video.fps : s.transition.duration);
   const slackOf = (r) => Math.max(0, r.duration - Math.max(r.audio ?? 0, r.actionsEnd ?? 0) - 0.15);
@@ -326,7 +323,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
               }
             }
           } catch (e) {
-            warn(`${e.message.split("\n")[0]}; scene left out`);
+            warn(`${firstLine(e)}; scene left out`);
             skipped.push(s.id);
             continue;
           }
@@ -415,8 +412,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       sb.music ? [sb.music, fingerprintPath(sb.music.file)] : null, sb.outputs, sb.sfx, sb.safeZones, sb.check, sb.loudness, sb.qa ?? null, fast, isPreview) : null;
     const reportFile = path.join(dir, "report.json");
     if (buildKey && scenes.every((s) => recs[s.id].cachedSeg) && fs.existsSync(reportFile)) {
-      let prev = null;
-      try { prev = JSON.parse(fs.readFileSync(reportFile, "utf8")); } catch {}
+      const prev = readJson(reportFile);
       const files = Object.values(prev?.files || {});
       if (prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok) && (!qa || isPreview || sb.qa === false || (prev.qa && (prev.qa.ok && (qa !== "strict" || prev.qa.strict))))) {
         const seconds = round((Date.now() - t00) / 1000);
@@ -425,7 +421,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
         const report = { ...prev, seconds, cache: { ...prev.cache, enabled: true, hits: scenes.length, misses: 0, reused: scenes.map((s) => s.id), recorded: [],
           uncacheable: [], saved, upToDate: true } };
         fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
-        const main = prev.files[masterAspect(sb.video)] || files.find((f) => f.endsWith(".mp4"));
+        const main = prev.files[masterAspect(sb.video)] || firstMp4(prev.files);
         log(`4/6 assemble: nothing changed, outputs are up to date`);
         log(`6/6 done in ${seconds}s: ${main} (${fmtClock(prev.total)}, ${prev.total.toFixed(1)}s)`);
         printTable(report, log);
@@ -474,7 +470,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     const sfx = sfxEvents(scenes, tl.starts, Object.fromEntries(scenes.map((s) => [s.id, narr[s.id].cues])), sb.sfx, popTime);
     // downbeat emphasis: a pop that lands on a downbeat sounds a little louder
     if (beat?.pops) for (const e of sfx) { const b = e.name === "pop" ? nearest(beat.grid.downbeats, e.at) : null; if (b != null && Math.abs(b - e.at) <= 0.06) e.volume = round((e.volume ?? 1) * 1.4); }
-    for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume, sfx: e.name });
+    for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, cachePath(sb.baseDir, "sfx")), at: e.at, volume: e.volume, sfx: e.name });
     if (sfx.length) log(`   sound effects: ${sfx.length} (${[...new Set(sfx.map((e) => e.name))].join(", ")})`);
     const audio = path.join(work, "audio.m4a.wav");
     await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work, loudness: sb.loudness });
@@ -551,7 +547,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
       outputs.files[fmt.aspect] = file;
       log(`   ${fmt.aspect.padEnd(5)} ${size.w}x${size.h}  ${file}`);
     }
-    const main = outputs.files[mAspect] || Object.values(outputs.files).find((f) => f.endsWith(".mp4"));
+    const main = outputs.files[mAspect] || firstMp4(outputs.files);
 
     if (!isPreview) {
       const th = sb.outputs.thumbnail;
@@ -590,7 +586,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
           audio: au, captions: srtCues, chapters: chs, formats: typeof tlCfg === "object" ? tlCfg : {}, meta: { lang: sb.lang, style: sb.style, built: new Date().toISOString() } });
         Object.assign(outputs.files, ex.files);
         log(`   timeline  ${Object.values(ex.files).map((f) => path.relative(dir, f)).join(", ")}  (${ex.layout.clips.length} clips, ${ex.layout.audio.length} audio tracks, ${ex.layout.captions.length} captions, ${ex.layout.chapters.length} markers)`);
-      } catch (e) { warn(`timeline export skipped: ${e.message.split("\n")[0]}`); }
+      } catch (e) { warn(`timeline export skipped: ${firstLine(e)}`); }
     }
 
     const report = {
@@ -682,7 +678,7 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
     sources.push({ kind: "captions", scene, where: `${scene} (captions)`, text: t.captions });
     if (t.terminal) sources.push({ kind: "dom", scene, where: `${scene} (terminal output)`, text: t.terminal });
   }
-  const video = report.files[masterAspect(sb.video)] || Object.values(report.files).find((f) => String(f).endsWith(".mp4"));
+  const video = report.files[masterAspect(sb.video)] || firstMp4(report.files);
   const useOcr = ocr ?? cfg.ocr;
   let ocrInfo = "off";
   if (useOcr !== false && video) {

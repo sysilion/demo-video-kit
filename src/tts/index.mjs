@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { has, hash, mkdirp, probeDuration, run, sh } from "../util.mjs";
+import { has, hash, mkdirp, probeDuration, readJson, run, sh } from "../util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -154,9 +154,7 @@ export async function synth(text, voice, cacheDir) {
     fs.writeFileSync(wordsFile, JSON.stringify(words?.length ? words : null));
     for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${key}.tmp`)) fs.rmSync(path.join(cacheDir, f), { force: true });
   }
-  let words = null;
-  try { words = JSON.parse(fs.readFileSync(wordsFile, "utf8")); } catch {}
-  return { wav, duration: probeDuration(wav), words };
+  return { wav, duration: probeDuration(wav), words: readJson(wordsFile) };
 }
 
 export function shiftWords(words, cut, dur) {

@@ -2,6 +2,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import crypto from "node:crypto";
 import fs from "node:fs";
+import path from "node:path";
 
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
@@ -44,6 +45,20 @@ export const fmtClock = (s) => {
   const p = (n) => String(n).padStart(2, "0");
   return h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
+
+/** First line of an error's message: what goes into a one-line warning. */
+export const firstLine = (e) => String(e?.message ?? e).split("\n")[0];
+
+/** Parse a JSON file; `fallback` when it is missing or broken. */
+export function readJson(file, fallback = null) {
+  try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return fallback; }
+}
+
+/** <storyboard dir>/.dvk-cache[/<kind>]: tts, llm, sfx, beats, voice, asr, translate, scenes, preflight. */
+export const cachePath = (baseDir, ...parts) => path.join(baseDir, ".dvk-cache", ...parts);
+
+/** The first mp4 among a report's output files. */
+export const firstMp4 = (files) => Object.values(files || {}).find((f) => String(f).endsWith(".mp4"));
 
 /** Round to milliseconds (three decimals): every time on a timeline goes through this. */
 export const round3 = (x) => Math.round(x * 1000) / 1000;

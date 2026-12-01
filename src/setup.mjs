@@ -16,7 +16,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawn } from "node:child_process";
-import { run, sleep } from "./util.mjs";
+import { firstLine, run, sleep } from "./util.mjs";
 
 export const STEP_KINDS = ["run", "start", "http", "wait", "sleep"];
 
@@ -63,7 +63,7 @@ export async function runSetup(steps, teardown, { cwd, env = {}, log = console.l
     await sleep(procs.length ? 300 : 0);
     for (const p of procs) { try { process.kill(-p.pid, "SIGKILL"); } catch {} }
     for (const st of teardown || []) {
-      try { await exec(st); } catch (e) { log(`   ! teardown: ${e.message.split("\n")[0]}`); }
+      try { await exec(st); } catch (e) { log(`   ! teardown: ${firstLine(e)}`); }
     }
   };
   const exec = async (st) => {

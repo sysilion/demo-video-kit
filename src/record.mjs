@@ -4,7 +4,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { mkdirp, round3, sleep } from "./util.mjs";
+import { firstLine, mkdirp, round3, sleep } from "./util.mjs";
 import { motionVars } from "./motion.mjs";
 const realSleep = sleep;
 
@@ -456,7 +456,7 @@ export async function setupScene(browser, scene, sb, { resolveUrl, audio = 5, te
 export async function preflightScene(browser, scene, sb, { resolveUrl, timeout = 8000, ignoreConsole = [], ignoreRequests = [] } = {}) {
   let opened;
   try { opened = await setupScene(browser, scene, sb, { resolveUrl, watch: true }); }
-  catch (e) { return [{ scene: scene.id, kind: "navigation", message: e.message.split("\n")[0] }]; }
+  catch (e) { return [{ scene: scene.id, kind: "navigation", message: firstLine(e) }]; }
   const { ctx, page, problems } = opened;
   const state = { mouse: { x: 10, y: 10 }, dry: true, timeout };
   const actx = { cues: [], clock: () => 1e9, state, warn: () => {}, url: resolveUrl };
@@ -465,7 +465,7 @@ export async function preflightScene(browser, scene, sb, { resolveUrl, timeout =
     await runActions(page, scene, actx);
   } catch (e) {
     problems.push(stepInfo(scene, actx.step, { kind: /Timeout|waiting for/i.test(e.message) ? "selector" : "action",
-      message: e.message.split("\n")[0].replace(/^\w+Error: /, "") }));
+      message: firstLine(e).replace(/^\w+Error: /, "") }));
   }
   await sleep(300); // let late console errors arrive
   await ctx.close();

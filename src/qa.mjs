@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { spawnSync } from "node:child_process";
-import { fmtClock, sh } from "./util.mjs";
+import { firstMp4, fmtClock, readJson, sh } from "./util.mjs";
 
 export const QA_DEFAULTS = {
   loudness: { target: -14, truePeak: -1, tolerance: 1.5 },
@@ -251,8 +251,8 @@ export async function runQa({ dir, video, lang = "en", config, log = console.log
   let report = null, inputs = {};
   if (dir) {
     try { report = JSON.parse(fs.readFileSync(path.join(dir, "report.json"), "utf8")); } catch { throw new Error(`no build found in ${dir}; run dvk build first`); }
-    try { inputs = JSON.parse(fs.readFileSync(path.join(dir, "work", "qa-inputs.json"), "utf8")); } catch {}
-    video ||= inputs.video || Object.values(report.files || {}).find((f) => String(f).endsWith(".mp4"));
+    inputs = readJson(path.join(dir, "work", "qa-inputs.json"), {});
+    video ||= inputs.video || firstMp4(report.files);
     lang = report.lang || lang;
   }
   if (!video || !fs.existsSync(video)) throw new Error(`qa: video not found${video ? `: ${video}` : ""}`);

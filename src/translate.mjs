@@ -8,7 +8,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { readGeminiKey } from "./shorten.mjs";
 import { expandEnv } from "./storyboard.mjs";
-import { hash, mkdirp } from "./util.mjs";
+import { cachePath, hash, mkdirp } from "./util.mjs";
 
 export class TranslateError extends Error {}
 
@@ -239,7 +239,7 @@ export async function translateFile(file, { to, glossary, write = true, log = co
   to = (to?.length ? to : cfg.to || (raw.languages || []).filter((l) => l !== from)).filter((l) => l !== from);
   if (!to.length) throw new TranslateError("no target language: dvk translate --to en,ja  (or list them in `languages:`)");
   const { edits, stats } = await resolveEdits(raw, { from, to, languages: raw.languages, glossary: { ...cfg.glossary, ...normalizeGlossary(glossary) }, model: cfg.model || undefined,
-    cacheDir: path.join(path.dirname(abs), ".dvk-cache", "translate"), log, ...opts });
+    cacheDir: cachePath(path.dirname(abs), "translate"), log, ...opts });
   for (const e of edits) doc.setIn(e.path, doc.createNode(e.value));
   const languages = [...new Set([...(raw.languages || [from]), ...to])];
   if (!raw.lang) doc.set("lang", from);
@@ -261,7 +261,7 @@ export async function autoTranslate(file, { to, log = () => {}, ...opts } = {}) 
   const want = (to || raw.languages || []).filter((l) => l !== from);
   if (!cfg.auto || !want.length) return null;
   const { edits, stats } = await resolveEdits(raw, { from, to: want, languages: raw.languages, glossary: cfg.glossary, model: cfg.model || undefined,
-    cacheDir: path.join(path.dirname(abs), ".dvk-cache", "translate"), log, ...opts });
+    cacheDir: cachePath(path.dirname(abs), "translate"), log, ...opts });
   for (const e of edits) setIn(raw, e.path, e.value);
   raw.languages = [...new Set([...(raw.languages || [from]), ...want])];
   raw.lang = from;

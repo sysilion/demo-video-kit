@@ -10,8 +10,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { applyLlm, crawlSite, findRoutes, nearPath, pageScene, scanRepo } from "./draft.mjs";
 import { readGeminiKey } from "./shorten.mjs";
-import { slug } from "./storyboard.mjs";
-import { sh } from "./util.mjs";
+import { firstLine, sh } from "./util.mjs";
 
 const git = (repo, args, run = sh) => run("git", ["-C", repo, ...args]).replace(/\s+$/, "");
 const clip = (s, n) => (s.length > n ? s.slice(0, n - 1).trimEnd() + "…" : s);
@@ -225,7 +224,7 @@ async function geminiPr(a, draft, { lang, authFile, model = "gemini-2.5-flash-li
       body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.4, responseMimeType: "application/json" } }), signal: AbortSignal.timeout(45000) });
     if (!res.ok) return { ok: false, why: `gemini HTTP ${res.status}` };
     return applyLlm(draft, JSON.parse((await res.json()).candidates?.[0]?.content?.parts?.[0]?.text ?? "null"));
-  } catch (e) { return { ok: false, why: `gemini: ${e.message.split("\n")[0]}` }; }
+  } catch (e) { return { ok: false, why: `gemini: ${firstLine(e)}` }; }
 }
 
 // Screenshot the same page from the base revision and from the working tree.
@@ -298,7 +297,7 @@ export async function prDemo({ repo = ".", base = "main", head = "HEAD", lang = 
         extras.flow = pageScene(site.pages[0], "live", { lang, local: true });
         extras.serve = nearPath(dir, root);
       }
-    } catch (e) { log(`pr: no live flow (${e.message.split("\n")[0]})`); }
+    } catch (e) { log(`pr: no live flow (${firstLine(e)})`); }
     finally { await srv?.close(); await browser.close().catch(() => {}); }
   }
 

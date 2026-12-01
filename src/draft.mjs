@@ -12,6 +12,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { readGeminiKey } from "./shorten.mjs";
 import { slug } from "./storyboard.mjs";
+import { firstLine } from "./util.mjs";
 
 const IGNORE = new Set(["node_modules", ".git", "dist", "build", "out", ".next", ".nuxt", ".venv", "venv", "__pycache__", "target", "vendor", ".dvk-cache", "coverage", ".turbo", ".cache"]);
 const clean = (s) => String(s ?? "").replace(/!\[[^\]]*\]\([^)]*\)/g, "").replace(/\[([^\]]+)\]\([^)]*\)/g, "$1").replace(/<[^>]+>/g, "")
@@ -237,7 +238,7 @@ export async function crawlSite(startUrl, { browser, maxPages = 4, timeout = 200
         const links = info.elements.filter((e) => e.kind === "link" && e.href && new URL(e.href).origin === origin && !SKIP_LINK.test(e.href))
           .sort((a, b) => (b.inNav - a.inNav) || a.y - b.y);
         for (const l of links) if (!seen.has(norm(l.href))) queue.push(l.href);
-      } catch (e) { log(`   skip ${u} (${e.message.split("\n")[0]})`); }
+      } catch (e) { log(`   skip ${u} (${firstLine(e)})`); }
     }
   } finally { await ctx.close(); }
   if (!pages.length) throw new Error(`could not load ${startUrl}`);
@@ -422,7 +423,7 @@ export async function refineWithGemini(info, draft, { lang = "en", duration, aut
     if (!res.ok) return { ok: false, why: `gemini HTTP ${res.status}` };
     const j = await res.json();
     out = JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text ?? "null");
-  } catch (e) { return { ok: false, why: `gemini: ${e.message.split("\n")[0]}` }; }
+  } catch (e) { return { ok: false, why: `gemini: ${firstLine(e)}` }; }
   return applyLlm(draft, out);
 }
 

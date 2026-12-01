@@ -13,7 +13,7 @@ import { boxContrast } from "./qa.mjs";
 import { tesseractLangs } from "./check.mjs";
 import { analyzeBeats, decodePcm } from "./beats.mjs";
 import { transcribe } from "./asr.mjs";
-import { has, mkdirp, sh } from "./util.mjs";
+import { firstLine, has, mkdirp, sh } from "./util.mjs";
 
 const r2 = (x) => Math.round(x * 100) / 100;
 const hex = ([r, g, b]) => "#" + [r, g, b].map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, "0")).join("");
@@ -294,7 +294,7 @@ export async function measure(file, { seconds = 180, samples = 24, log = () => {
     if (p.music) { try { const b = analyzeBeats(clip, { engine: "js" }); if (b.beats.length >= 8) m.music.bpm = b.bpm; } catch {} }
     m.speech.syllableRate = p.speech > 2 ? p.syllableRate : null;
     let t = null;
-    if (asr && p.speech > 2) { try { t = await transcribe(clip, { lang: "auto" }); } catch (e) { log(`  ! speech recognition failed (${e.message.split("\n")[0]}); estimating the speech rate from the audio level`); } }
+    if (asr && p.speech > 2) { try { t = await transcribe(clip, { lang: "auto" }); } catch (e) { log(`  ! speech recognition failed (${firstLine(e)}); estimating the speech rate from the audio level`); } }
     if (t?.words?.length >= 8) {
       // words per minute over the time people are actually talking (pauses longer than 0.6 s do not count)
       let talk = 0;

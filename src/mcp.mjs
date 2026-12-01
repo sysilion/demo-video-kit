@@ -15,6 +15,7 @@ import { loadCustomStyles, PRESETS } from "./styles.mjs";
 import { runQa } from "./qa.mjs";
 import { autoTranslate, translateFile } from "./translate.mjs";
 import { dvkVersion } from "./cache.mjs";
+import { firstMp4 } from "./util.mjs";
 
 const PROTOCOLS = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const str = (description) => ({ type: "string", description });
@@ -104,7 +105,7 @@ export const HANDLERS = {
     let report, failure = null;
     try { report = await build(sb, { log, only: a.only?.length ? a.only : undefined, fast: !!a.fast, check: a.check !== false, cache: a.cache !== false, qa: a.only?.length ? false : a.strict ? "strict" : true }); }
     catch (e) { if (!e.report) throw e; report = e.report; failure = e.message; }
-    const video = Object.values(report.files).find((f) => String(f).endsWith(".mp4"));
+    const video = firstMp4(report.files);
     return { summary: `${failure ? `FAILED (${failure}) ` : ""}${report.total.toFixed(1)}s, ${report.scenes.length} scenes, voice ${report.voice.backend}:${report.voice.voice}` +
       `${report.qa ? `, QA ${report.qa.score}/100` : ""}${report.length ? `, target ${report.length.target}s ${report.length.within ? "met" : "missed"}` : ""} → ${video}`,
       ok: !failure, video, dir: path.dirname(video), files: mp4s(report.files), total: report.total, scenes: report.scenes.map((s) => ({ id: s.id, type: s.type, start: s.start, duration: s.duration })),

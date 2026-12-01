@@ -6,7 +6,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { transcribe, ASR_HINT } from "./asr.mjs";
-import { hash, mkdirp, probeDuration, round3, run } from "./util.mjs";
+import { cachePath, hash, mkdirp, probeDuration, round3, run } from "./util.mjs";
 
 export const letters = (s) => [...String(s).toLowerCase().normalize("NFKC")].filter((ch) => /[\p{L}\p{N}]/u.test(ch));
 
@@ -110,7 +110,7 @@ export const lineKey = (sceneId, text) => `${sceneId}\u0000${String(text).replac
  * sb.recording: {take, denoise, normalize}; scene.recording: {take} | {lines: [file|null]}.
  * @param deps.transcribe for tests
  */
-export async function prepareRecorded(sb, scenes, { cacheDir = path.join(sb.baseDir, ".dvk-cache", "voice"), log = () => {}, deps = {} } = {}) {
+export async function prepareRecorded(sb, scenes, { cacheDir = cachePath(sb.baseDir, "voice"), log = () => {}, deps = {} } = {}) {
   const out = new Map();
   const tr = deps.transcribe || transcribe;
   const opts = { denoise: sb.recording?.denoise, normalize: sb.recording?.normalize };
@@ -118,7 +118,7 @@ export async function prepareRecorded(sb, scenes, { cacheDir = path.join(sb.base
   let missing = 0, found = 0;
   const fromTake = async (take, group, what) => {
     if (!fs.existsSync(take)) { log(`   ! recorded voice: ${take} not found; ${what} uses the TTS voice`); return; }
-    const t = await tr(take, { lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "asr"), prompt: group.flatMap((g) => g.lines).join(" ").slice(0, 800) });
+    const t = await tr(take, { lang: sb.lang, cacheDir: cachePath(sb.baseDir, "asr"), prompt: group.flatMap((g) => g.lines).join(" ").slice(0, 800) });
     if (!t) { log(`   ! recorded voice: no speech recognition available to align ${path.basename(take)}; ${what} uses the TTS voice. To fix: ${ASR_HINT}`); return; }
     // the chosen lines of every scene, in order: that is what was read. Other variants are looked up afterwards.
     const flat = group.flatMap((g) => g.scene.lines.map((l) => ({ id: g.scene.id, text: l.text })));
@@ -139,7 +139,7 @@ export async function prepareRecorded(sb, scenes, { cacheDir = path.join(sb.base
       if (!f || !fs.existsSync(f)) { missing++; if (f) log(`   ! recorded voice: ${f} not found; using TTS for line ${i + 1} of ${s.id}`); continue; }
       const cut = await cutLine(f, { cacheDir, ...opts });
       let words = null;
-      try { const t = await tr(f, { lang: sb.lang, cacheDir: path.join(sb.baseDir, ".dvk-cache", "asr"), prompt: s.lines[i].text }); if (t?.words?.length) words = t.words.map((w) => ({ text: w.text, start: round3(Math.max(0, w.start - cut.lead)), end: round3(Math.min(cut.duration, Math.max(0, w.end - cut.lead))) })); } catch {}
+      try { const t = await tr(f, { lang: sb.lang, cacheDir: cachePath(sb.baseDir, "asr"), prompt: s.lines[i].text }); if (t?.words?.length) words = t.words.map((w) => ({ text: w.text, start: round3(Math.max(0, w.start - cut.lead)), end: round3(Math.min(cut.duration, Math.max(0, w.end - cut.lead))) })); } catch {}
       out.set(lineKey(s.id, s.lines[i].text), { wav: cut.wav, duration: cut.duration, words, recorded: true });
       found++;
     }

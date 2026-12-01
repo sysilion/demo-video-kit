@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { sh } from "./util.mjs";
+import { cachePath, readJson, sh } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKIP = new Set(["node_modules", ".git", "out", ".dvk-cache", ".DS_Store"]);
@@ -49,11 +49,9 @@ export function fingerprintPath(p) {
 let codeFp;
 export function codeFingerprint() {
   if (codeFp) return codeFp;
-  let version = "0";
-  try { version = JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version; } catch {}
-  return (codeFp = digest(version, fingerprintPath(HERE)));
+  return (codeFp = digest(dvkVersion(), fingerprintPath(HERE)));
 }
-export const dvkVersion = () => { try { return JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version; } catch { return "0"; } };
+export const dvkVersion = () => readJson(path.join(HERE, "..", "package.json"), {}).version ?? "0";
 
 // cache: false | true | {scenes, browser: "auto" | true | false, fingerprint: [path | {run}]}
 export function cacheConfig(v) {
@@ -114,7 +112,7 @@ export function sceneKey(scene, sb, { cues = [], audio = 0, termSteps, app, offs
 }
 
 export class SceneCache {
-  constructor(baseDir) { this.dir = path.join(baseDir, ".dvk-cache", "scenes"); }
+  constructor(baseDir) { this.dir = cachePath(baseDir, "scenes"); }
   get(key) {
     const seg = path.join(this.dir, `${key}.mp4`), metaFile = path.join(this.dir, `${key}.json`);
     if (!fs.existsSync(seg) || !fs.existsSync(metaFile)) return null;
@@ -157,7 +155,7 @@ export function preflightKey(sb, scenes) {
   if (!cacheConfig(sb.cache).enabled || !browser.every((s) => sceneCacheable(s, sb, app))) return null;
   return digest(codeFingerprint(), app.value, browser.map(({ variants, index, lines, ...s }) => s), sb.check?.ignoreConsole ?? null, sb.video, sb.lang);
 }
-const preflightFile = (sb, key) => path.join(sb.baseDir, ".dvk-cache", "preflight", `${key}.ok`);
+const preflightFile = (sb, key) => cachePath(sb.baseDir, "preflight", `${key}.ok`);
 export const preflightPassed = (sb, key) => !!key && fs.existsSync(preflightFile(sb, key));
 export function markPreflight(sb, key) {
   if (!key) return;
@@ -177,12 +175,12 @@ function dirSize(d) {
   return { bytes, files };
 }
 export function cacheInfo(baseDir) {
-  const root = path.join(baseDir, ".dvk-cache");
+  const root = cachePath(baseDir);
   return { root, kinds: Object.entries(KINDS).map(([name, what]) => ({ name, what, ...dirSize(path.join(root, name)) })) };
 }
 // `dvk cache clean`: render caches only (scenes, preflight); `all` also removes narration, LLM and SFX.
 export function cleanCache(baseDir, { all = false } = {}) {
-  const root = path.join(baseDir, ".dvk-cache");
+  const root = cachePath(baseDir);
   const removed = [];
   for (const name of all ? Object.keys(KINDS) : ["scenes", "preflight"]) {
     const d = path.join(root, name);

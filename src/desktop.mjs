@@ -25,7 +25,7 @@ import os from "node:os";
 import path from "node:path";
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { has, mkdirp, sh, sleep } from "./util.mjs";
+import { firstLine, has, mkdirp, sh, sleep } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 export const DESKTOP_ACTIONS = ["activate", "keystroke", "key", "click", "menu", "applescript", "wait", "pause", "cue"];
@@ -122,7 +122,7 @@ export async function runDesktopActions(scene, { cues = [], clock, osa, win, wai
     const script = actionScript(a, { app: scene.app, win });
     try { await osa(script); }
     catch (e) {
-      const msg = e.message.split("\n").find((l) => /error|not allowed|assistive/i.test(l)) || e.message.split("\n")[0];
+      const msg = e.message.split("\n").find((l) => /error|not allowed|assistive/i.test(l)) || firstLine(e);
       const hint = /not allowed|assistive|1002|-25211/i.test(e.message) ? " (grant Accessibility to your terminal: System Settings → Privacy & Security → Accessibility)" : "";
       if (!a.optional) throw new Error(`desktop scene ${scene.id} action #${i + 1} (${a.verb}): ${msg.trim()}${hint}`);
       warn(`${scene.id} action #${i + 1} (${a.verb}) failed: ${msg.trim()}`);
@@ -313,7 +313,7 @@ async function recordDesktopOnce(scene, { cues = [], audio = 0, dir, hold = 0.6,
       firstFrame = await rec.ready();
       kind = k;
       break;
-    } catch (e) { errors.push(`${k}: ${e.message.split("\n")[0]}`); rec = null; }
+    } catch (e) { errors.push(`${k}: ${firstLine(e)}`); rec = null; }
   }
   if (!rec) throw new Error(`desktop scene ${scene.id}: no recorder could start (${errors.join("; ")}). Grant Screen Recording to your terminal: System Settings → Privacy & Security → Screen Recording`);
   for (const e of errors) warn(`${scene.id}: ${e}; trying the next recorder`);
