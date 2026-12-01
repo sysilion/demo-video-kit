@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyLlm, crawlSite, draftStoryboard, findRoutes, flowCount, initFrom, llmPrompt, pageScene, parseReadme, pickElements, refineWithGemini, repairDraft,
+import { applyLlm, draftStoryboard, findRoutes, flowCount, initFrom, llmPrompt, pageScene, parseReadme, pickElements, refineWithGemini, repairDraft,
   scanRepo, siteName, toYaml } from "../src/draft.mjs";
 import { loadStoryboard, normalize } from "../src/storyboard.mjs";
 import { preflight, serveStatic } from "../src/build.mjs";

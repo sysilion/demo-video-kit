@@ -6,7 +6,6 @@
 // re-mapped so narration cues, captions and the timeline stay in sync. Anything narration covers,
 // deliberate pauses and the closing hold are kept at real time.
 // Desktop recordings are a video file: there the low-motion spans come from ffmpeg's freezedetect.
-import fs from "node:fs";
 import { spawn } from "node:child_process";
 import { round3, run } from "./util.mjs";
 
@@ -212,4 +211,3 @@ export async function renderBadge(browser, file, { factor = 6, height = 1080, te
 }
 
 export const idleSummary = (r) => `${r.spans.length} idle span(s), ${r.spans.reduce((n, s) => n + (s.end - s.start), 0).toFixed(1)}s ${r.factor && Number.isFinite(r.factor) ? `played ×${Math.round(r.factor * 10) / 10}` : "cut"}, ${r.saved.toFixed(1)}s saved`;
-export const writeConcat = (file, text) => fs.writeFileSync(file, text);
