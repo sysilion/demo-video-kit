@@ -77,7 +77,9 @@ export async function ocrVideo(video, { every = 1, lang = "en", workDir, scenes 
   const worker = async () => {
     while (i < files.length) {
       const k = i++;
-      const text = await run("tesseract", [path.join(dir, files[k]), "-", "-l", use.join("+"), "--psm", "11"]).catch(() => "");
+      // one thread per process: several tesseracts each spinning up OpenMP threads fight over the cores
+      // (a 40-frame check took 10 minutes on a 4-core CI runner, seconds with the limit)
+      const text = await run("tesseract", [path.join(dir, files[k]), "-", "-l", use.join("+"), "--psm", "11"], { env: { ...process.env, OMP_THREAD_LIMIT: "1" } }).catch(() => "");
       const t = k * every + every / 2;
       let scene = scenes[0]?.id;
       starts.forEach((s, j) => { if (t >= s) scene = scenes[j].id; });
