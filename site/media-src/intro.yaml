@@ -19,6 +19,7 @@ pronounce:
 outputs:
   formats: [16x9]
   gif: false
+  webSafe: true            # this mp4 goes on a web page
   thumbnail: { scene: hook }
 check:
   forbid: ["lorem ipsum"]

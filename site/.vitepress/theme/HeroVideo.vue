@@ -24,8 +24,8 @@ const caption = computed(() =>
       :poster="withBase(`/media/hero-${code}.jpg`)"
       :aria-label="label"
     >
-      <source :src="withBase(`/media/hero-${code}.webm`)" type="video/webm" />
       <source :src="withBase(`/media/hero-${code}.mp4`)" type="video/mp4" />
+      <source :src="withBase(`/media/hero-${code}.webm`)" type="video/webm" />
     </video>
     <p>{{ caption }}</p>
   </section>

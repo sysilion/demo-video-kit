@@ -41,6 +41,7 @@ dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--varian
           [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
           [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
           [--strict] [--no-qa]                  the quality report runs last; --strict fails the build on any warning
+          [--web-safe]                          mp4s for a web page: video and audio streams only (no embedded chapter track)
 ```
 
 ### dvk translate
@@ -222,6 +223,7 @@ usage:
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
             [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
             [--strict] [--no-qa]                  the quality report runs last; --strict fails the build on any warning
+            [--web-safe]                          mp4s for a web page: video and audio streams only (no embedded chapter track)
   dvk translate [storyboard] --to en,ja [--glossary terms.yaml] [--dry-run] [--build]
                                       translate narration, captions and card text with Gemini (cached; {placeholders},
                                       code and glossary terms are kept) and write the language maps into the YAML.

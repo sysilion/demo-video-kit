@@ -48,6 +48,7 @@ usage:
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
             [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
             [--strict] [--no-qa]                  the quality report runs last; --strict fails the build on any warning
+            [--web-safe]                          mp4s for a web page: video and audio streams only (no embedded chapter track)
   dvk translate [storyboard] --to en,ja [--glossary terms.yaml] [--dry-run] [--build]
                                       translate narration, captions and card text with Gemini (cached; {placeholders},
                                       code and glossary terms are kept) and write the language maps into the YAML.
@@ -220,6 +221,7 @@ async function main() {
       for (const lang of await langsOf(pos[0])) {
         for (const target of targets) {
           const sb = await load(pos[0], lang);
+          if (flags["web-safe"]) sb.outputs.webSafe = true;
           try {
             const fit = target === undefined ? await fitTarget(pos[0], sb) : undefined;
             if (fit) console.log(`translate: fitting ${lang} to the ${sb.defaultLang} length (${fit}s)`);

@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Fixed
+
+- Videos are encoded as limited-range `yuv420p` (they were tagged full-range `yuvj420p`, which some browsers and players handle badly).
+
+### Added
+
+- `dvk build --web-safe` (or `outputs: {webSafe: true}`): mp4s with only a video and an audio stream, without the embedded chapter track, for use in a web page.
+
 ## [0.3.1] - 2026-12-02
 
 ### Added

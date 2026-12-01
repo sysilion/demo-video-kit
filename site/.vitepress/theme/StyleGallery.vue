@@ -38,8 +38,8 @@ onBeforeUnmount(() => observer?.disconnect());
           :poster="withBase(`/media/styles/${s.id}.jpg`)"
           :aria-label="`${s.id} ${ko ? '스타일 예시' : 'style sample'}`"
         >
-          <source :src="withBase(`/media/styles/${s.id}.webm`)" type="video/webm" />
           <source :src="withBase(`/media/styles/${s.id}.mp4`)" type="video/mp4" />
+          <source :src="withBase(`/media/styles/${s.id}.webm`)" type="video/webm" />
         </video>
       </div>
       <figcaption>

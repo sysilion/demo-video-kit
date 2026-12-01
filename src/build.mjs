@@ -408,8 +408,11 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     if (sb.outputs.chapters !== false && chs.length) {
       fs.writeFileSync(`${stem}.chapters.txt`, chs.map((c) => `${fmtClock(c.start)} ${c.title}`).join("\n") + "\n");
       outputs.files.chapters = `${stem}.chapters.txt`;
-      chapterMeta = path.join(work, "chapters.ffmeta");
-      fs.writeFileSync(chapterMeta, ffmetadata(sb.title, chs));
+      // webSafe: no chapter track in the mp4 (it is a text stream next to video and audio; some web players reject it)
+      if (!sb.outputs.webSafe) {
+        chapterMeta = path.join(work, "chapters.ffmeta");
+        fs.writeFileSync(chapterMeta, ffmetadata(sb.title, chs));
+      }
     }
 
     log("5/6 render outputs");

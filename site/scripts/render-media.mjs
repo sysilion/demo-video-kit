@@ -30,10 +30,15 @@ function findBuild(name, prefix) {
 function encode(input, stem, { width, start = 0, duration, audio = false, crf = 30 }) {
   mkdirSync(dirname(stem), { recursive: true });
   const cut = [...(start ? ['-ss', String(start)] : []), ...(duration ? ['-t', String(duration)] : [])];
-  const vf = `scale=${width}:-2:flags=lanczos,fps=24`;
-  ff([...cut, '-i', input, '-vf', vf, '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p',
-    '-profile:v', 'high', '-movflags', '+faststart', ...(audio ? ['-c:a', 'aac', '-b:a', '80k', '-ac', '2'] : ['-an']), `${stem}.mp4`]);
-  ff([...cut, '-i', input, '-vf', vf, '-c:v', 'libvpx-vp9', '-crf', String(crf + 8), '-b:v', '0', '-row-mt', '1',
+  const vf = `scale=${width}:-2:flags=lanczos:out_range=tv,fps=24,format=yuv420p`;
+  // Web-safe MP4: limited-range yuv420p, High@4.0, AAC-LC, and nothing but one video and one audio stream
+  // (no chapter or data track), with the index at the front.
+  ff([...cut, '-i', input, '-map', '0:v:0', ...(audio ? ['-map', '0:a:0?'] : []), '-map_chapters', '-1', '-map_metadata', '-1', '-sn', '-dn',
+    '-vf', vf, '-c:v', 'libx264', '-preset', 'slow', '-crf', String(crf), '-pix_fmt', 'yuv420p', '-color_range', 'tv',
+    '-profile:v', 'high', '-level:v', '4.0', '-movflags', '+faststart',
+    ...(audio ? ['-c:a', 'aac', '-profile:a', 'aac_low', '-b:a', '96k', '-ac', '2', '-ar', '48000'] : ['-an']), `${stem}.mp4`]);
+  ff([...cut, '-i', input, '-map', '0:v:0', ...(audio ? ['-map', '0:a:0?'] : []), '-map_chapters', '-1', '-map_metadata', '-1', '-sn', '-dn',
+    '-vf', vf, '-c:v', 'libvpx-vp9', '-crf', String(crf + 8), '-b:v', '0', '-row-mt', '1', '-pix_fmt', 'yuv420p', '-color_range', 'tv',
     ...(audio ? ['-c:a', 'libopus', '-b:a', '64k'] : ['-an']), `${stem}.webm`]);
 }
 const poster = (input, stem, at, width) =>

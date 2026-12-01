@@ -241,7 +241,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     captions: { burn: true, srt: true, vtt: true, maxChars: lang.startsWith("ko") || lang.startsWith("ja") || lang.startsWith("zh") ? 36 : 44,
       position: "bottom", ...(sb.captions === false ? { burn: false } : sb.captions || {}), ...(words !== undefined ? { words } : {}) },
     music: sb.music ? { volume: st.music?.volume ?? 0.18, ratio: st.music?.ratio, duck: true, ...(typeof sb.music === "string" ? { file: sb.music } : sb.music), file: resolve(sb.music.file || sb.music), beatSync: normalizeBeatSync(sb.music.beatSync) } : null,
-    outputs: { formats, thumbnail: outputs.thumbnail ?? {}, gif: outputs.gif ?? {}, chapters: outputs.chapters ?? true, timeline: outputs.timeline ?? true, dir: resolve(outputs.dir || "out") },
+    outputs: { formats, thumbnail: outputs.thumbnail ?? {}, gif: outputs.gif ?? {}, chapters: outputs.chapters ?? true, webSafe: !!outputs.webSafe, timeline: outputs.timeline ?? true, dir: resolve(outputs.dir || "out") },
     check: { secrets: true, ocr: "auto", forbid: [], expect: [], sampleEvery: 1, ...(sb.check || {}) },
     badge: sb.badge,
     mask: sb.mask || [],

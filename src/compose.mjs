@@ -7,7 +7,11 @@ import { chunkCue } from "./captions.mjs";
 import { spawnSync } from "node:child_process";
 import { filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
 
-const X264 = (fast) => ["-c:v", "libx264", "-preset", fast ? "veryfast" : "medium", "-crf", fast ? "24" : "18", "-pix_fmt", "yuv420p"];
+// Screencast frames are JPEGs (full-range yuvj420p). TV converts them to the limited range every player expects;
+// without it the files come out tagged yuvj420p / color_range=pc, which some browsers refuse or show washed out.
+const TV = "scale=out_range=tv,format=yuv420p";
+const TVA = "scale=out_range=tv,format=yuva420p";   // the same for caption images laid over the video
+const X264 = (fast) => ["-c:v", "libx264", "-preset", fast ? "veryfast" : "medium", "-crf", fast ? "24" : "18", "-pix_fmt", "yuv420p", "-color_range", "tv"];
 
 // pad: extra seconds of frozen last frame (used to land a cut exactly on its target length)
 // frame: {inset, color} shows the recording smaller, centred on a flat colour ("product shot")
@@ -21,7 +25,7 @@ export function frameFilter(width, height, frame) {
 // badge: {png, spans: [{start, end}]} overlays a small image (the ⏩ fast-forward mark) top right during those spans
 export async function encodeFrames(concat, out, { width, height, fps, duration, fast, pad = 0, frame, badge }) {
   const tp = pad > 0.01 ? `,tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)}` : "";
-  const chain = `fps=${fps},${frameFilter(width, height, frame)},format=yuv420p${tp}`;
+  const chain = `fps=${fps},${frameFilter(width, height, frame)},${TV}${tp}`;
   const on = badge?.spans?.length ? badge.spans.map((s) => `between(t,${s.start.toFixed(3)},${s.end.toFixed(3)})`).join("+") : null;
   const m = Math.round(height * 0.035);
   await run("ffmpeg", ["-y", "-v", "error", "-f", "concat", "-safe", "0", "-i", concat, ...(on ? ["-i", badge.png, "-filter_complex",
@@ -45,7 +49,7 @@ export async function encodeClip(scene, out, { width, height, fps, duration, fas
   const ss = scene.start ? ["-ss", String(scene.start)] : [];
   await run("ffmpeg", ["-y", "-v", "error", ...ss, "-i", scene.src, "-filter_complex",
     `[0:v]fps=${fps},split[a][b];[a]scale=${width}:${height}:force_original_aspect_ratio=increase,crop=${width}:${height},boxblur=30:2,eq=brightness=-0.1[bg];` +
-    `[b]scale=${width}:${height}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,tpad=stop_mode=clone:stop_duration=${duration.toFixed(2)},format=yuv420p[v]`,
+    `[b]scale=${width}:${height}:force_original_aspect_ratio=decrease[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2,tpad=stop_mode=clone:stop_duration=${duration.toFixed(2)},${TV}[v]`,
     "-map", "[v]", "-t", duration.toFixed(3), ...X264(fast), "-r", String(fps), "-an", out]);
   return out;
 }
@@ -320,20 +324,20 @@ export function captionCuesFor(cues, cols) {
 // Final file for one aspect ratio: layout + burned captions + audio + chapters.
 export async function renderFormat({ master, audio, out, size, layout, captions, captionTrack, chapterMeta, fast, workDir, fps }) {
   const inputs = ["-i", master, "-i", audio];
-  let graph = `[0:v]${layout.filter ? layout.filter + "," : ""}format=yuv420p[base]`;
+  let graph = `[0:v]${layout.filter ? layout.filter + "," : ""}${TV}[base]`;
   // Layouts that contain their own labelled graph need a different join.
-  if (layout.filter && layout.filter.includes("[a]")) graph = `[0:v]${layout.filter}[pre];[pre]format=yuv420p[base]`;
+  if (layout.filter && layout.filter.includes("[a]")) graph = `[0:v]${layout.filter}[pre];[pre]${TV}[base]`;
   let prev = "[base]";
   (captions || []).forEach((c, i) => {
     inputs.push("-i", c.png);
     const lbl = `[c${i}]`;
-    graph += `;${prev}[${i + 2}:v]overlay=x=(W-w)/2:y=H-h-${layout.captionBottom}:enable='between(t,${c.start.toFixed(3)},${c.end.toFixed(3)})'${lbl}`;
+    graph += `;[${i + 2}:v]${TVA}[k${i}];${prev}[k${i}]overlay=x=(W-w)/2:y=H-h-${layout.captionBottom}:enable='between(t,${c.start.toFixed(3)},${c.end.toFixed(3)})'${lbl}`;
     prev = lbl;
   });
   let extra = (captions || []).length;
   if (captionTrack) {   // one image-sequence input for all word-highlight states
     inputs.push("-f", "concat", "-safe", "0", "-i", captionTrack.concat);
-    graph += `;[${2 + extra}:v]fps=${fps},format=rgba[capw];${prev}[capw]overlay=x=0:y=H-h-${layout.captionBottom}:eof_action=pass[cw]`;
+    graph += `;[${2 + extra}:v]fps=${fps},${TVA}[capw];${prev}[capw]overlay=x=0:y=H-h-${layout.captionBottom}:eof_action=pass[cw]`;
     prev = "[cw]";
     extra++;
   }

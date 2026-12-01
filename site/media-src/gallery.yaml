@@ -11,6 +11,7 @@ serve: ../../examples/self-contained/site
 outputs:                    # formats come from the style: 16x9, or 9x16 for shorts and meme-shorts
   gif: false
   timeline: false
+  webSafe: true            # these mp4s go on a web page
 qa: false
 ticker:
   ko: ["태스클릿 1.4: 모든 기기 동기화", "신규: 태그와 필터", "CLI: 주간 통계", "무료 오픈소스"]
