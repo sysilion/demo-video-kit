@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { applyLlm, crawlSite, draftStoryboard, findRoutes, flowCount, initFrom, llmPrompt, pageScene, parseReadme, pickElements, repairDraft,
+import { applyLlm, crawlSite, draftStoryboard, findRoutes, flowCount, initFrom, llmPrompt, pageScene, parseReadme, pickElements, refineWithGemini, repairDraft,
   scanRepo, siteName, toYaml } from "../src/draft.mjs";
 import { loadStoryboard, normalize } from "../src/storyboard.mjs";
 import { preflight, serveStatic } from "../src/build.mjs";
@@ -189,4 +189,31 @@ test("initFrom repairs a draft whose dry run fails, and flags what it cannot fix
   assert.equal(r.flagged.length, 1);
   assert.match(fs.readFileSync(r.file, "utf8"), /^# ! flow step \d+ \(scroll /m);
   assert.equal(r.info.title, "Acme Tasks");                                        // unnamed repo: named after its page
+});
+
+test("refineWithGemini: request shape, and failures reported as {ok: false, why}", async () => {
+  const site = { kind: "site", url: "https://acme.example/", origin: "https://acme.example", name: "Acme", title: "Acme", tagline: "A tiny to-do app.", pages: [page()] };
+  const d = draftStoryboard(site, { lang: "en" });
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-llm-"));
+  const auth = path.join(dir, "auth.json");
+  fs.writeFileSync(auth, JSON.stringify({ google: { key: "KEY" } }));
+  const saved = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+  try {
+    assert.deepEqual(await refineWithGemini(site, d, { authFile: path.join(dir, "none.json") }), { ok: false, why: "no Gemini key (GEMINI_API_KEY or google.key in the auth file)" });
+    const calls = [];
+    const reply = (text) => async (url, init) => { calls.push({ url, init }); return { ok: true, status: 200, json: async () => ({ candidates: [{ content: { parts: [{ text }] } }] }) }; };
+    const r = await refineWithGemini(site, d, { lang: "en", duration: 30, authFile: auth, fetchImpl: reply(JSON.stringify({ scenes: { hook: { narration: d.storyboard.scenes[0].narration.map((_, i) => `Hook ${i}.`) } } })) });
+    assert.deepEqual(r, { ok: true, applied: 1 });
+    assert.equal(d.storyboard.scenes[0].narration[0], "Hook 0.");
+    assert.equal(calls[0].url, "https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-lite:generateContent");
+    assert.deepEqual(calls[0].init.headers, { "content-type": "application/json", "x-goog-api-key": "KEY" });
+    const body = JSON.parse(calls[0].init.body);
+    assert.deepEqual(body.generationConfig, { temperature: 0.5, responseMimeType: "application/json" });
+    assert.match(body.contents[0].parts[0].text, /30-second product demo video/);
+    assert.deepEqual(await refineWithGemini(site, d, { authFile: auth, fetchImpl: async () => ({ ok: false, status: 429 }) }), { ok: false, why: "gemini HTTP 429" });
+    assert.deepEqual(await refineWithGemini(site, d, { authFile: auth, fetchImpl: async () => { throw new Error("socket hang up\nat x"); } }), { ok: false, why: "gemini: socket hang up" });
+    assert.deepEqual(await refineWithGemini(site, d, { authFile: auth, fetchImpl: reply("[1]") }), { ok: false, why: "gemini: bad shape" });
+    assert.equal((await refineWithGemini(site, d, { authFile: auth, fetchImpl: reply("{not json") })).ok, false);
+  } finally { if (saved !== undefined) process.env.GEMINI_API_KEY = saved; }
 });
