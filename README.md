@@ -55,6 +55,12 @@ dvk doctor
 
 Timing comes from edge-tts `WordBoundary` events, shifted by the silence that is trimmed from each line. Other voices (`say`, Piper, a custom command) get an estimate proportional to the spoken characters. When a caption and the spoken text are tokenized differently (a `pronounce:` override, Japanese or Chinese without spaces), time is still warped through the real boundaries, so pauses land where the voice paused. Korean splits on spaces, Japanese and Chinese are segmented into words with `Intl.Segmenter`, and a word is never broken across lines. Every build also writes `<name>.words.vtt`, whatever the burn-in mode.
 
+## Incremental render cache
+
+Recording is the slow part, so each scene's encoded segment is cached in `.dvk-cache/scenes/` under a hash of everything that goes into it: the scene definition, the resolved style, the narration audio (content hash and cue timing), captured terminal output, the app it records, and dvk's own version and source. On the next build, unchanged scenes are reused and only the changed ones are re-recorded; the video is then re-composed. When nothing changed at all, the outputs are left alone and the build returns in about a second. A dry run that already passed with the same inputs is not repeated either. The build log and `report.json` (`cache`) say which scenes were reused and how much time that saved.
+
+Browser scenes are cached only when the app is known not to have changed: a static `serve:` directory is hashed automatically. For an app started by `setup:` or an external URL, say what to hash with `cache: {fingerprint: [../app/src, {run: "git -C ../app rev-parse HEAD"}]}`; without it those scenes are re-recorded every build. `cache: false` (top level or per scene) and `--no-cache` turn it off, `dvk cache` shows what is stored, and `dvk cache clean [--all]` empties it. Entries unused for 30 days are pruned.
+
 ## Review sheet
 
 `dvk review` writes `out/<name>/<tag>/review/review-N.png`. For each scene it shows the first frame after the cut, the key frame (the action marked `key: true`) and the last frame before the next cut, with estimated timestamps and captions. Next to these, it shows the key frame laid out in every 9:16, 1:1 and 4:5 output, with the TikTok, Reels and Shorts UI areas in red and the caption position marked.

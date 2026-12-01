@@ -109,3 +109,4 @@ Other scene types: `image` (`src`, `fit`, `kenburns`) and `video` (`src`, `start
 Pops: `pops: [{text | emoji, cue | at, delay, pos: center/top/bottom/left/right/tl/tr/bl/br, hold, punch}]` on any scene except video.
 News styles: `ticker: [item, ...]` at the top level; `headline:` per scene. Meme top bar: `top:` per scene.
 Word captions: `captions: { words: highlight }` (karaoke: current word lit) or `{ words: { mode: pop, max: 2 } }` (1–3 words at a time, for shorts); `--word-captions highlight|pop|off`. On by default in `meme-shorts` and `dev-explainer-kr`.
+Render cache: on by default; `cache: { fingerprint: [../app/src, { run: "git -C ../app rev-parse HEAD" }] }` lets browser scenes of a non-static app be reused; `cache: false` per scene or top level; `dvk build --no-cache`; `dvk cache clean`.

@@ -28,6 +28,7 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `server` | | `{command, cwd, url, ready, env, timeout}`: shorthand for a single `setup` start step |
 | `setup`, `teardown` | | lists of steps, run before every build, pre-flight and review, and after them: `run: cmd` (+ `creates: path` to skip when done), `start: cmd` (+ `wait: url`, `timeout`, `log`, `name`), `http: {url, method, json, body, headers, expect}`, `wait: url`, `sleep: sec`. Each step takes `cwd` and `env` |
 | `env` | | environment for setup steps |
+| `cache` | on | per-scene render cache: `false`, or `{browser: auto / true / false, fingerprint: [path, {run: cmd}], maxAgeDays: 30}`. `fingerprint` lists what identifies the recorded app (files, directories, or a command whose output changes when the app does), which lets browser scenes of non-static apps be cached. A scene can set `cache: false`. See `--no-cache` and `dvk cache clean` |
 | `cookies` | | `[{name, value, url}]` added to every browser scene |
 | `safeZones` | built-in | extra or overridden platform zones: `{tiktok: [{name, x, y, w, h}]}` in a 1080×1920 (or 1080×1080) frame |
 | `terminal` | | `{engine: vhs}` renders every terminal scene with vhs |

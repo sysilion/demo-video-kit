@@ -60,5 +60,6 @@ dvk doctor      # needs ffmpeg; optional: brew install tesseract tesseract-lang 
 - **A selector isn't found:** `dvk check --dry-run` names the scene, step and selector. Use `text=Visible label`, `{role: tab, name: "/Chat/"}`, or `optional: true` for elements that only sometimes appear.
 - **Screens differ between builds:** move the state into `setup:` (fresh DB, seed calls), so the pre-flight, the review and the build each start from scratch.
 - **Real terminal:** `brew install vhs`, then set `vhs: true` on terminal scenes. It falls back to the HTML terminal when vhs is missing.
+- **Rebuilds are incremental.** Unchanged scenes are reused from `.dvk-cache/scenes`, so after editing one scene only that scene is re-recorded. If a browser scene shows stale UI, the app changed without dvk knowing: add `cache: {fingerprint: [../app/src]}` (or `{run: "git -C ../app rev-parse HEAD"}`), or build once with `--no-cache`. `dvk cache clean` empties it.
 - **edge-tts is offline:** the build falls back to macOS `say` for the whole video. Rebuild when the network is back. TTS is cached in `.dvk-cache/`.
 - **OCR misses Korean text:** `brew install tesseract-lang`. Page text is checked even without OCR.

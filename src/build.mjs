@@ -14,11 +14,13 @@ import { launchBrowser, popTime, preflightScene, recordScene } from "./record.mj
 import { ensureSfx, sfxEvents } from "./sfx.mjs";
 import { canvasColor } from "./styles.mjs";
 import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, joinSegments, layoutFor, masterAspect, mixAudio,
-  renderCaptionPNGs, renderFormat, renderWordCaptions, thumbnail } from "./compose.mjs";
+  padSegment, renderCaptionPNGs, renderFormat, renderWordCaptions, thumbnail } from "./compose.mjs";
 import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./captions.mjs";
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
+import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
+  SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
 
 // out/<name>/<lang>[-<style>][-<N>s]/
 export function outDir(sb, { preview, target } = {}) {
@@ -172,7 +174,7 @@ function numberSteps(scenes) {
   });
 }
 
-export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants } = {}) {
+export async function build(sb, { preview = null, fast = false, check = true, log = console.log, only, target, autoVariants, cache = true } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
@@ -196,6 +198,12 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
   }
 
+  // incremental render cache: unchanged scenes reuse their recorded segment
+  const useCache = cache && cacheConfig(sb.cache).enabled;
+  const scache = useCache ? new SceneCache(sb.baseDir) : null;
+  const app = useCache ? appFingerprint(sb) : null;
+  const cstats = { enabled: useCache, hits: 0, misses: 0, saved: 0, reused: [], recorded: [], uncacheable: [] };
+
   const srv = await startServers(sb, log);
   const browser = await launchBrowser();
   const warn = (m) => log(`   ! ${m}`);
@@ -217,7 +225,13 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         const n = narr[s.id];
         const useVhs = s.type === "terminal" && (s.vhs ?? (sb.terminal?.engine === "vhs")) && s.vhs !== false;
         if (useVhs && !hasVhs()) warn(`${s.id}: vhs not installed (brew install vhs); using the HTML terminal`);
-        if (useVhs && hasVhs()) {
+        const key = scache && sceneCacheable(s, sb, app) ? sceneKey(s, sbp, { cues: n.cues, audio: n.audio, termSteps: term[s.id], app, offset: elapsed,
+          scale: isPreview ? 0.5 : 1, fast, extra: { base, vhs: !!(useVhs && hasVhs()), hold: sb.timing.hold } }) : null;
+        const hit = key ? scache.get(key) : null;
+        const tRec = Date.now();
+        if (hit) {
+          recs[s.id] = { ...hit.meta, audio: n.audio, cachedSeg: hit.seg, key };
+        } else if (useVhs && hasVhs()) {
           const tp = s.theme?.preset ?? sb.theme.preset;
           const vs = { ...(sb.vhsStyle || {}), ...(typeof s.vhs === "object" ? s.vhs : {}) };
           if (!vs.background && (sb.theme.background || s.look)) vs.background = canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look);
@@ -236,9 +250,10 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
           if (rec.frames < rec.duration * 3 && s.type === "browser") warn(`${s.id}: only ${rec.frames} frames captured`);
         }
         const r = recs[s.id];
+        if (!hit) { r.key = key; r.recSecs = (Date.now() - tRec) / 1000; }
         elapsed += r.duration - (s.transition.type === "none" ? 0 : s.transition.duration);
         if (n.audio > r.duration + 0.05) warn(`${s.id}: narration (${n.audio}s) longer than scene (${r.duration}s)`);
-        log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s`);
+        log(`   ${s.id.padEnd(14)} ${s.type.padEnd(8)} narration ${n.audio.toFixed(1).padStart(5)}s  actions ${r.actionsEnd.toFixed(1).padStart(5)}s  → ${r.duration.toFixed(1)}s${hit ? "  (cached)" : ""}`);
       }
       run_ = { use, narr, voice, recs };
       if (!target) break;
@@ -270,14 +285,61 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
         for (const s of scenes) pads[s.id] = short * (s.priority ?? 5) / w;
       }
     }
+    const tRecorded = Date.now();
+
+    // Nothing changed since the last build of this directory: every scene came from the cache and
+    // the assembly inputs (captions, music, outputs, check) are identical → the files are up to date.
+    const buildKey = useCache && scenes.every((s) => recs[s.id].key) ? digest(codeFingerprint(),
+      scenes.map((s) => [s.id, recs[s.id].key, s.transition, s.priority, s.chapter, s.lines, round(pads[s.id])]), target ?? null, sb.title, sb.captions,
+      sb.music ? [sb.music, fingerprintPath(sb.music.file)] : null, sb.outputs, sb.sfx, sb.safeZones, sb.check, fast, isPreview) : null;
+    const reportFile = path.join(dir, "report.json");
+    if (buildKey && scenes.every((s) => recs[s.id].cachedSeg) && fs.existsSync(reportFile)) {
+      let prev = null;
+      try { prev = JSON.parse(fs.readFileSync(reportFile, "utf8")); } catch {}
+      const files = Object.values(prev?.files || {});
+      if (prev?.cache?.buildKey === buildKey && files.length && files.every((f) => fs.existsSync(f)) && (!check || isPreview || prev.check?.ok)) {
+        const seconds = round((Date.now() - t00) / 1000);
+        // measured: how long the last full build of this directory took, minus this run
+        const saved = round(Math.max(0, (prev.cache.fullBuildSeconds ?? prev.seconds ?? 0) - seconds));
+        const report = { ...prev, seconds, cache: { ...prev.cache, enabled: true, hits: scenes.length, misses: 0, reused: scenes.map((s) => s.id), recorded: [],
+          uncacheable: [], saved, upToDate: true } };
+        fs.writeFileSync(reportFile, JSON.stringify(report, null, 2));
+        const main = prev.files[masterAspect(sb.video)] || files.find((f) => f.endsWith(".mp4"));
+        log(`4/6 assemble: nothing changed, outputs are up to date`);
+        log(`6/6 done in ${seconds}s: ${main} (${fmtClock(prev.total)}, ${prev.total.toFixed(1)}s)`);
+        printTable(report, log);
+        log(`  cache: ${scenes.length}/${scenes.length} scenes reused, assembly${check ? " and check" : ""} skipped; saved ~${saved.toFixed(0)}s (--no-cache to rebuild)\n`);
+        return report;
+      }
+    }
+
+    log("4/6 assemble");
     const segs = await Promise.all(scenes.map(async (s) => {
       const seg = path.join(work, `seg-${s.id}.mp4`);
       const r = recs[s.id];
-      if (r.clip) await encodeClip({ ...s, src: r.clip, start: 0 }, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
-      else if (s.type === "video") await encodeClip(s, seg, { ...base, duration: r.duration, fast, pad: pads[s.id] });
-      else await encodeFrames(r.concat, seg, { ...base, duration: r.duration, fast, pad: pads[s.id],
+      const pad = pads[s.id];
+      if (r.cachedSeg) {
+        if (pad > 0.01) await padSegment(r.cachedSeg, seg, { pad, fps, fast, duration: r.duration });
+        else fs.copyFileSync(r.cachedSeg, seg);
+        cstats.hits++; cstats.saved += r.cost ?? 0; cstats.reused.push(s.id);
+        return { id: s.id, file: seg, duration: round(r.duration + pad) };
+      }
+      // cacheable scenes are encoded without the pad (the pad depends on the other scenes), then padded
+      const tEnc = Date.now();
+      const split = r.key && pad > 0.01;
+      const raw = split ? path.join(work, `seg-${s.id}.raw.mp4`) : seg;
+      const p = split ? 0 : pad;
+      if (r.clip) await encodeClip({ ...s, src: r.clip, start: 0 }, raw, { ...base, duration: r.duration, fast, pad: p });
+      else if (s.type === "video") await encodeClip(s, raw, { ...base, duration: r.duration, fast, pad: p });
+      else await encodeFrames(r.concat, raw, { ...base, duration: r.duration, fast, pad: p,
         frame: s.type === "browser" && s.frame ? { ...s.frame, color: s.frame.color ?? canvasColor({ ...sb.theme, ...(s.theme || {}) }, s.look) } : null });
-      return { id: s.id, file: seg, duration: round(r.duration + pads[s.id]) };
+      if (r.key) {
+        scache.put(r.key, raw, { duration: r.duration, actionsEnd: r.actionsEnd, text: r.text, boxes: r.boxes,
+          cost: round((r.recSecs ?? 0) + (Date.now() - tEnc) / 1000), scene: s.id, stored: new Date().toISOString() });
+        if (split) await padSegment(raw, seg, { pad, fps, fast, duration: r.duration });
+        cstats.misses++; cstats.recorded.push(s.id);
+      } else if (useCache) cstats.uncacheable.push(s.id);
+      return { id: s.id, file: seg, duration: round(r.duration + pad) };
     }));
     const tl = timeline(segs.map((s) => s.duration), wantX);
     const trs = tl.transitions.map((x, i) => ({ type: isPreview ? "none" : scenes[i].transition.type, duration: Math.max(x, 1 / fps) }));
@@ -381,7 +443,11 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       }
     }
 
+    const tAssembled = Date.now();
+    cstats.saved = round(cstats.saved);
     const report = {
+      cache: useCache ? { ...cstats, buildKey, fullBuildSeconds: round((Date.now() - t00) / 1000 + cstats.saved) } : { enabled: false },
+      timings: { record: round((tRecorded - t00) / 1000), assemble: round((tAssembled - tRecorded) / 1000) },
       title: sb.title, lang: sb.lang, style: sb.style, voice: { backend: voice.backend, voice: voice.voice, rate: round(voice.rate ?? 1) }, total,
       built: new Date().toISOString(), seconds: round((Date.now() - t00) / 1000), preview: isPreview,
       scenes: scenes.map((s, i) => ({ id: s.id, type: s.type, start: tl.starts[i], duration: segs[i].duration,
@@ -405,9 +471,19 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
       log(L.within ? `  length ✓ ${total.toFixed(1)}s for a ${target}s target (${(L.offBy * 100).toFixed(1)}%)`
         : `  length ✗ ${total.toFixed(1)}s for a ${target}s target (${(L.offBy * 100).toFixed(1)}%): ${L.notes.join("; ") || "estimates were off"}`);
     }
+    if (useCache) {
+      const n = scenes.length;
+      log(`  cache: ${cstats.hits}/${n} scenes reused${cstats.hits ? `, saved ~${cstats.saved.toFixed(0)}s of recording` : ""}` +
+        (cstats.uncacheable.length ? `; not cacheable: ${cstats.uncacheable.join(", ")}${app.why ? ` (${app.why})` : ""}` : ""));
+      scache.prune(sb.cache?.maxAgeDays ?? 30);
+    }
     if (check && !isPreview) {
+      const tCheck = Date.now();
       const res = await runCheck(sb, { dir, log });
       report.check = res;
+      report.timings.check = round((Date.now() - tCheck) / 1000);
+      report.seconds = round((Date.now() - t00) / 1000);
+      if (report.cache.enabled) report.cache.fullBuildSeconds = round(report.seconds + report.cache.saved);
       fs.writeFileSync(path.join(dir, "report.json"), JSON.stringify(report, null, 2));
       if (!res.ok) { const e = new Error(`check failed: ${res.problems.length} problem(s)`); e.report = report; throw e; }
     }
@@ -473,9 +549,15 @@ export async function runCheck(sb, { dir = outDir(sb), log = console.log, ocr } 
 }
 
 // dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
-export async function preflight(sb, { log = console.log, scenes = sb.scenes } = {}) {
+// With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
+export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false } = {}) {
   const browserScenes = scenes.filter((s) => s.type === "browser");
   if (!browserScenes.length) return { ok: true, problems: [] };
+  const pkey = preflightKey(sb, scenes);
+  if (cache && preflightPassed(sb, pkey)) {
+    log("preflight: unchanged since the last passing dry run, skipped (--no-cache to re-run)");
+    return { ok: true, problems: [], skipped: true };
+  }
   const t0 = Date.now();
   log(`preflight: ${browserScenes.length} browser scene(s), dry run`);
   const srv = await startServers(sb, log);
@@ -495,6 +577,6 @@ export async function preflight(sb, { log = console.log, scenes = sb.scenes } = 
   for (const p of problems) {
     log(`  ✗ ${p.scene}${p.step ? ` step ${p.step} (${p.verb}${p.selector ? ` ${p.selector}` : ""})` : ""}: ${p.kind}: ${p.message}`);
   }
-  if (!problems.length) log(`  ✓ preflight passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`);
+  if (!problems.length) { log(`  ✓ preflight passed in ${((Date.now() - t0) / 1000).toFixed(1)}s`); markPreflight(sb, pkey); }
   return { ok: !problems.length, problems };
 }

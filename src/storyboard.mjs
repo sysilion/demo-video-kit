@@ -213,6 +213,7 @@ export function normalize(raw, { baseDir = process.cwd(), lang, file = "", style
     safeZones: sb.safeZones || {},
     terminal: sb.terminal || {},
     cookies: sb.cookies || [],
+    cache: sb.cache ?? true,
     scenes,
   };
 }

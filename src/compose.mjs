@@ -25,6 +25,13 @@ export async function encodeFrames(concat, out, { width, height, fps, duration, 
   return out;
 }
 
+// Freeze the last frame of an already encoded segment for `pad` seconds (cached segments are stored unpadded).
+export async function padSegment(src, out, { pad, fps, fast, duration }) {
+  await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-vf", `tpad=stop_mode=clone:stop_duration=${pad.toFixed(3)},format=yuv420p`,
+    "-t", (duration + pad).toFixed(3), ...X264(fast), "-r", String(fps), "-an", out]);
+  return out;
+}
+
 // A video-clip scene: fit the clip into the frame over a blurred copy of itself; freeze the
 // last frame if narration runs longer than the clip.
 export async function encodeClip(scene, out, { width, height, fps, duration, fast, pad = 0 }) {

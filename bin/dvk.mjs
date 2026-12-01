@@ -12,6 +12,7 @@ import { addShortVariants } from "../src/shorten.mjs";
 import { pronounce } from "../src/storyboard.mjs";
 import { listVoices } from "../src/tts/index.mjs";
 import { has } from "../src/util.mjs";
+import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -21,6 +22,9 @@ usage:
   dvk build [storyboard] [--lang ko|all] [--style promo] [--duration 30] [--variants 15,30,60]
             [--auto-variants simple|llm] [--only a,b] [--fast] [--no-check] [--no-preflight]
             [--word-captions highlight|pop|off]   karaoke captions: current word lit, or 1–3 word pops
+            [--no-cache]                          re-record every scene (default: unchanged scenes are reused)
+  dvk cache [storyboard]              what the render cache holds
+  dvk cache clean [storyboard] [--all]   drop cached scene recordings and dry runs (--all: narration, LLM, SFX too)
   dvk review [storyboard] [--style ..] [--duration ..] [--only a,b]   contact sheet of key frames + cuts
                                       with safe zones, in seconds, before the full render
   dvk plan [storyboard] --duration 30 [--style ..] [--auto-variants ..]   fitted timeline, no rendering
@@ -87,14 +91,14 @@ async function main() {
       const targets = flags.variants ? String(flags.variants).split(",").map((v) => parseLength(v)) : [undefined];
       const summary = [];
       if (!flags["no-preflight"]) {
-        const pf = await preflight(load(pos[0], langsOf(pos[0])[0]));
+        const pf = await preflight(load(pos[0], langsOf(pos[0])[0]), { cache: !flags["no-cache"] });
         if (!pf.ok) { console.error("✗ preflight failed; fix the storyboard (or pass --no-preflight)"); process.exit(1); }
       }
       for (const lang of langsOf(pos[0])) {
         for (const target of targets) {
           const sb = load(pos[0], lang);
           try {
-            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"] });
+            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target, autoVariants: flags["auto-variants"], cache: !flags["no-cache"] });
             summary.push(r);
           } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); summary.push(e.report); failed = true; }
         }
@@ -158,6 +162,21 @@ async function main() {
       if (!fs.existsSync(path.join(dir, "report.json"))) throw new Error(`no build found in ${dir}; run dvk build first`);
       const r = await runCheck(sb, { dir, ocr: flags["no-ocr"] ? false : undefined });
       if (!r.ok) process.exit(1);
+      return;
+    }
+    case "cache": {
+      const clean = pos[0] === "clean";
+      if (clean) pos.shift();
+      const sb = load(pos[0], flags.lang);
+      if (clean) {
+        const removed = cleanCache(sb.baseDir, { all: !!flags.all });
+        if (!removed.length) console.log("cache is already empty");
+        for (const r of removed) console.log(`removed ${r.name.padEnd(10)} ${String(r.files).padStart(5)} files  ${fmtBytes(r.bytes)}`);
+        return;
+      }
+      const info = cacheInfo(sb.baseDir);
+      console.log(info.root);
+      for (const k of info.kinds) console.log(`  ${k.name.padEnd(10)} ${String(k.files).padStart(5)} files  ${fmtBytes(k.bytes).padStart(9)}  ${k.what}`);
       return;
     }
     case "voices": {
