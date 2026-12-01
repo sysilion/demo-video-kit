@@ -19,6 +19,7 @@ import { popCues, toSRT, toVTT, toWordVTT, wordCues, wordsConfig } from "./capti
 import { findForbidden, findMissing, ocrVideo } from "./check.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { fmtClock, mkdirp, probeDuration, sh, sleep } from "./util.mjs";
+import { exportTimeline } from "./export.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, markPreflight, preflightKey, preflightPassed,
   SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
 
@@ -350,7 +351,7 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
     const lines = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ wav: c.wav, at: tl.starts[i] + c.start })));
     // synthesized sound effects (transitions, pops, punchlines) when the style asks for them
     const sfx = sfxEvents(scenes, tl.starts, Object.fromEntries(scenes.map((s) => [s.id, narr[s.id].cues])), sb.sfx, popTime);
-    for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume });
+    for (const e of sfx) lines.push({ wav: await ensureSfx(e.name, path.join(sb.baseDir, ".dvk-cache", "sfx")), at: e.at, volume: e.volume, sfx: e.name });
     if (sfx.length) log(`   sound effects: ${sfx.length} (${[...new Set(sfx.map((e) => e.name))].join(", ")})`);
     const audio = path.join(work, "audio.m4a.wav");
     await mixAudio(lines, total, audio, { music: isPreview ? null : sb.music, workDir: work });
@@ -445,6 +446,27 @@ export async function build(sb, { preview = null, fast = false, check = true, lo
 
     const tAssembled = Date.now();
     cstats.saved = round(cstats.saved);
+    // editable timeline (OTIO + FCPXML) next to the mp4: clean segments, narration, sfx, music, captions, chapters
+    const tlCfg = sb.outputs.timeline;
+    if (!isPreview && tlCfg !== false) {
+      try {
+        const au = scenes.flatMap((s, i) => narr[s.id].cues.map((c) => ({ kind: "narration", file: c.wav, at: tl.starts[i] + c.start, duration: c.end - c.start,
+          mediaDuration: c.end - c.start, name: c.text || c.said || s.id, scene: s.id })));
+        for (const l of lines.filter((l) => l.sfx)) { const d = probeDuration(l.wav); au.push({ kind: "sfx", file: l.wav, at: l.at, duration: d, mediaDuration: d, name: l.sfx, volume: l.volume }); }
+        if (sb.music?.file && fs.existsSync(sb.music.file)) {
+          const md = probeDuration(sb.music.file);
+          for (let at = 0; md > 0.5 && at < total - 0.1; at += md) au.push({ kind: "music", file: sb.music.file, at, duration: Math.min(md, total - at), mediaDuration: md, name: path.basename(sb.music.file), volume: sb.music.volume });
+        }
+        const mSize = formatSize(mAspect, sb.video);
+        const ex = exportTimeline({ dir, name: sb.name, title: sb.title, lang: sb.lang, size: mSize, fps, total,
+          scenes: segs.map((g, i) => ({ id: g.id, file: g.file, start: tl.starts[i], duration: g.duration, title: typeof scenes[i].chapter === "string" ? scenes[i].chapter : g.id })),
+          transitions: trs.map((t, i) => (scenes[i].transition.type === "none" || t.duration <= 1.5 / fps ? { type: "none", duration: 0 } : t)),
+          audio: au, captions: srtCues, chapters: chs, formats: typeof tlCfg === "object" ? tlCfg : {}, meta: { lang: sb.lang, style: sb.style, built: new Date().toISOString() } });
+        Object.assign(outputs.files, ex.files);
+        log(`   timeline  ${Object.values(ex.files).map((f) => path.relative(dir, f)).join(", ")}  (${ex.layout.clips.length} clips, ${ex.layout.audio.length} audio tracks, ${ex.layout.captions.length} captions, ${ex.layout.chapters.length} markers)`);
+      } catch (e) { warn(`timeline export skipped: ${e.message.split("\n")[0]}`); }
+    }
+
     const report = {
       cache: useCache ? { ...cstats, buildKey, fullBuildSeconds: round((Date.now() - t00) / 1000 + cstats.saved) } : { enabled: false },
       timings: { record: round((tRecorded - t00) / 1000), assemble: round((tAssembled - tRecorded) / 1000) },

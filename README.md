@@ -44,6 +44,7 @@ dvk doctor
 | `<name>-9x16.mp4`, `<name>-1x1.mp4` | vertical (Shorts/Reels) and square cuts: `fit: blur` (default) or `fit: crop` with `focus` |
 | `<name>.srt`, `<name>.vtt` | caption files (CJK-aware line wrapping) |
 | `<name>.words.vtt` | word-timed WebVTT (karaoke cues with inline timestamps) |
+| `timeline/<name>.otio`, `timeline/<name>.fcpxml` | editable timeline for DaVinci Resolve and Final Cut Pro, with its media in `timeline/media/` |
 | `<name>.thumbnail.png` | 1280×720 |
 | `<name>.preview.gif` | looping preview of the main demo scene |
 | `<name>.chapters.txt` | YouTube chapter list |
@@ -54,6 +55,17 @@ dvk doctor
 `captions: {words: highlight}` (or `--word-captions highlight`) lights up the word being spoken, karaoke-style: words already said stay bright and upcoming ones are dimmed. `words: {mode: pop, max: 2}` shows only 1–3 words at a time with a small punch-in, for shorts. `meme-shorts` (pop) and `dev-explainer-kr` (highlight) turn it on by default; `captions: {words: false}` or `--word-captions off` turns it off.
 
 Timing comes from edge-tts `WordBoundary` events, shifted by the silence that is trimmed from each line. Other voices (`say`, Piper, a custom command) get an estimate proportional to the spoken characters. When a caption and the spoken text are tokenized differently (a `pronounce:` override, Japanese or Chinese without spaces), time is still warped through the real boundaries, so pauses land where the voice paused. Korean splits on spaces, Japanese and Chinese are segmented into words with `Intl.Segmenter`, and a word is never broken across lines. Every build also writes `<name>.words.vtt`, whatever the burn-in mode.
+
+## Editable timeline
+
+Every build also writes `timeline/<name>.otio` (OpenTimelineIO) and `timeline/<name>.fcpxml` (FCPXML 1.9), so the cut can be finished by hand: File → Import → Timeline in DaVinci Resolve, or File → Import → XML in Final Cut Pro. The timeline holds:
+
+- one video clip per scene, from the clean segments (no burned-in captions), with the build's transitions as cross dissolves centred on each cut
+- every narration line as its own audio clip at its exact time, sound effects and music on separate tracks, with their levels
+- captions as a caption lane in FCPXML (iTT role); OTIO has no subtitle item, so they sit on a disabled `Captions` track with the text as clip names (import the `.srt` in Resolve for a native subtitle track)
+- chapter markers
+
+The media is collected in `timeline/media/` (hard links, so it costs no space) and referenced by absolute `file://` URLs; relink if you move the folder. The FCPXML validates against Apple's FCPXML 1.9 DTD and both files load in OpenTimelineIO's parsers. Turn it off with `outputs: {timeline: false}`, or pick one with `{timeline: {fcpxml: false}}`.
 
 ## Incremental render cache
 
