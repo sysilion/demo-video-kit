@@ -145,3 +145,14 @@ test("matchVoice: a voice pinned for one language becomes the same-gender voice 
   assert.equal(loadStoryboard(f, { lang: "en" }).voice.voice, "en-US-AvaNeural", "an explicit per-language voice wins");
   assert.equal(loadStoryboard(f, { lang: "ko" }).voice.voice, "ko-KR-InJoonNeural");
 });
+
+test("a briefly overloaded service (HTTP 503) is retried; a lasting failure is reported", async () => {
+  const d = tmp();
+  let n = 0;
+  const ok = fakeGemini();
+  const flaky = async (url, init) => (++n < 3 ? { ok: false, status: 503, json: async () => ({}) } : ok(url, init));
+  const m = await translateStrings(["안녕하세요"], { from: "ko", to: "en", cacheDir: d, key: "k", fetchImpl: flaky, retryDelay: 1 });
+  assert.equal(m.get("안녕하세요"), "[English] 안녕하세요");
+  assert.equal(n, 3);
+  await assert.rejects(translateStrings(["다른 문장"], { from: "ko", to: "en", cacheDir: d, key: "k", retryDelay: 1, fetchImpl: async () => ({ ok: false, status: 503, json: async () => ({}) }) }), /HTTP 503/);
+});

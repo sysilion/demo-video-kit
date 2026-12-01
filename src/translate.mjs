@@ -149,12 +149,17 @@ export function translatePrompt(strings, { from, to }) {
     `Answer with only a JSON array of ${strings.length} strings, same order.\n\n${JSON.stringify(strings)}`;
 }
 
-async function gemini(prompt, { key, model, fetchImpl }) {
-  const res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-    method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
-    body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: "application/json" } }),
-    signal: AbortSignal.timeout(60000),
-  });
+async function gemini(prompt, { key, model, fetchImpl, retryDelay = 1500 }) {
+  let res;
+  for (let attempt = 0; ; attempt++) {   // the free tier is sometimes briefly overloaded: 5xx is retried, twice
+    res = await fetchImpl(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST", headers: { "content-type": "application/json", "x-goog-api-key": key },
+      body: JSON.stringify({ contents: [{ parts: [{ text: prompt }] }], generationConfig: { temperature: 0.2, responseMimeType: "application/json" } }),
+      signal: AbortSignal.timeout(60000),
+    });
+    if (res.status < 500 || attempt >= 2) break;
+    await new Promise((r) => setTimeout(r, retryDelay * (attempt + 1)));
+  }
   if (!res.ok) throw new TranslateError(`Gemini answered HTTP ${res.status}${res.status === 429 ? " (free-tier rate limit: wait a minute and run again; finished strings are cached)" : ""}`);
   const j = await res.json();
   return JSON.parse(j.candidates?.[0]?.content?.parts?.[0]?.text ?? "null");
@@ -164,7 +169,7 @@ async function gemini(prompt, { key, model, fetchImpl }) {
  * Translate unique strings from → to. Cached per (model, languages, glossary, string).
  * @returns {Map<string,string>} plus .failed: strings left in the source language
  */
-export async function translateStrings(strings, { from, to, glossary = {}, cacheDir, authFile, key, model = "gemini-2.5-flash-lite", fetchImpl = fetch, batch = 40, log = () => {} }) {
+export async function translateStrings(strings, { from, to, glossary = {}, cacheDir, authFile, key, model = "gemini-2.5-flash-lite", fetchImpl = fetch, batch = 40, log = () => {}, retryDelay }) {
   const out = new Map(), todo = [];
   out.failed = []; out.cached = 0;
   const gkey = hash(glossary);
@@ -184,12 +189,12 @@ export async function translateStrings(strings, { from, to, glossary = {}, cache
     const part = todo.slice(i, i + batch);
     const masked = part.map((s) => mask(s, glossary, to));
     let ans = null;
-    try { ans = await gemini(translatePrompt(masked.map((m) => m.masked), { from, to }), { key, model, fetchImpl }); }
+    try { ans = await gemini(translatePrompt(masked.map((m) => m.masked), { from, to }), { key, model, fetchImpl, retryDelay }); }
     catch (e) { if (e instanceof TranslateError) throw e; log(`   ! translation batch failed (${e.message}); retrying line by line`); }
     for (let k = 0; k < part.length; k++) {
       let t = Array.isArray(ans) && ans.length === part.length && typeof ans[k] === "string" ? ans[k].trim() : null;
       if (!t || !tokensIntact(t, masked[k].tokens)) {   // one more try, alone
-        try { const one = await gemini(translatePrompt([masked[k].masked], { from, to }), { key, model, fetchImpl }); t = Array.isArray(one) && typeof one[0] === "string" ? one[0].trim() : null; } catch (e) { if (e instanceof TranslateError) throw e; t = null; }
+        try { const one = await gemini(translatePrompt([masked[k].masked], { from, to }), { key, model, fetchImpl, retryDelay }); t = Array.isArray(one) && typeof one[0] === "string" ? one[0].trim() : null; } catch (e) { if (e instanceof TranslateError) throw e; t = null; }
       }
       if (t && tokensIntact(t, masked[k].tokens)) done(part[k], unmask(t, masked[k].tokens));
       else { out.failed.push(part[k]); out.set(part[k], part[k]); log(`   ! kept in ${from} (a placeholder was lost in translation): "${part[k].slice(0, 60)}"`); }
