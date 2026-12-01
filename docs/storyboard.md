@@ -22,6 +22,7 @@ A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` 
 | `pops` | from style | look of keyword pop-ups: `{scale, punch, background, color, accent}` |
 | `transition` | `{type: fade, duration: 0.5}` | `fade`, `fadeblack`, `fadewhite`, `dissolve`, `slide`/`slideleft`/`slideright`/`slideup`/`slidedown`, `smoothleft`, `wipeleft`, `circleopen`, `radial`, `zoomin`, `none` |
 | `timing` | `{lead: 0.4, gap: 0.35, hold: 0.6}` | silence before the first line, between lines, and after the last one |
+| `voice.backend: mock` | | a silent placeholder of a plausible length, for CI and offline runs. `DVK_TTS=mock` forces it; `DVK_TTS_FALLBACK=mock` adds it after the storyboard's own fallback |
 | `pronounce` | | `{"Fly.io": "Fly dot I O"}`: spoken text only; captions keep the original |
 | `serve` | | a static directory served on a free port; use `{{base}}` in URLs |
 | `baseUrl` | | used instead of `serve` for a live site |

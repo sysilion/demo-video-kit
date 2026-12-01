@@ -1,0 +1,210 @@
+# Renders the example storyboards and uploads the videos as artifacts.
+# Free tools only: ffmpeg, Playwright/Chromium, edge-tts (no key). When the voice service cannot be
+# reached from the runner, narration falls back to a silent placeholder (DVK_TTS_FALLBACK=mock) so
+# the render still completes. Secrets are optional: GEMINI_API_KEY enables the Gemini-drafted storyboard step.
+name: render
+
+on:
+  workflow_dispatch:
+    inputs:
+      storyboard:
+        description: "Storyboard to render (empty: the example set)"
+        required: false
+        default: ""
+      lang:
+        description: "Language for a custom storyboard (en, ko, all)"
+        required: false
+        default: "en"
+      flags:
+        description: "Extra dvk build flags, e.g. --style promo --duration 30"
+        required: false
+        default: ""
+  push:
+    branches: [main]
+    paths:
+      - "examples/**"
+      - "templates/**"
+      - ".github/workflows/render.yml"
+
+concurrency:
+  group: render-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    outputs:
+      matrix: ${{ steps.m.outputs.matrix }}
+    steps:
+      - id: m
+        env:
+          SB: ${{ github.event.inputs.storyboard }}
+          SB_LANG: ${{ github.event.inputs.lang }}
+        run: |
+          if [ -n "$SB" ]; then
+            echo "matrix={\"include\":[{\"name\":\"custom\",\"storyboard\":\"$SB\",\"lang\":\"${SB_LANG:-en}\"}]}" >> "$GITHUB_OUTPUT"
+          else
+            echo 'matrix={"include":[{"name":"tasklet-en","storyboard":"examples/self-contained/storyboard.yaml","lang":"en"},{"name":"tasklet-ko","storyboard":"examples/self-contained/storyboard.yaml","lang":"ko"},{"name":"tasklet-casual-ko","storyboard":"examples/self-contained/storyboard-casual.yaml","lang":"ko"}]}' >> "$GITHUB_OUTPUT"
+          fi
+
+  render:
+    needs: plan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix: ${{ fromJson(needs.plan.outputs.matrix) }}
+    env:
+      DVK_TTS_FALLBACK: mock
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: System packages (ffmpeg, CJK fonts, OCR)
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq ffmpeg fonts-noto-cjk fonts-noto-color-emoji tesseract-ocr tesseract-ocr-kor libxml2-utils
+
+      - run: npm ci
+
+      - name: Playwright browser cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+
+      - name: Install Chromium
+        run: npx playwright install --with-deps chromium
+
+      - name: Install edge-tts
+        run: pipx install edge-tts
+
+      - name: Narration cache
+        uses: actions/cache@v4
+        with:
+          path: |
+            examples/**/.dvk-cache/tts
+            examples/**/.dvk-cache/sfx
+          key: dvk-tts-${{ matrix.name }}-${{ hashFiles('examples/**/*.yaml', 'src/tts/**') }}
+          restore-keys: |
+            dvk-tts-${{ matrix.name }}-
+
+      - run: node bin/dvk.mjs doctor
+
+      - name: Build ${{ matrix.storyboard }} (${{ matrix.lang }})
+        env:
+          SB: ${{ matrix.storyboard }}
+          SB_LANG: ${{ matrix.lang }}
+          FLAGS: ${{ github.event.inputs.flags }}
+        run: node bin/dvk.mjs build "$SB" --lang "$SB_LANG" $FLAGS 2>&1 | tee build.log
+
+      - name: Summary
+        if: always()
+        run: |
+          node - <<'JS' >> "$GITHUB_STEP_SUMMARY"
+          const fs = require("fs"), path = require("path");
+          const find = (d, out = []) => { for (const e of fs.existsSync(d) ? fs.readdirSync(d, { withFileTypes: true }) : []) { const p = path.join(d, e.name);
+            if (e.isDirectory() && !["node_modules", ".git", "work"].includes(e.name)) find(p, out); else if (e.name === "report.json") out.push(p); } return out; };
+          console.log("| video | length | voice | scenes | check |\n|---|---|---|---|---|");
+          for (const f of find(".")) { const r = JSON.parse(fs.readFileSync(f, "utf8"));
+            console.log(`| ${path.relative(".", path.dirname(f))} | ${r.total.toFixed(1)}s | ${r.voice.backend}:${r.voice.voice} | ${r.scenes.length} | ${r.check ? (r.check.ok ? "passed" : "FAILED") : "-"} |`); }
+          JS
+          if grep -q "falling back to mock" build.log 2>/dev/null; then echo "Narration fell back to the silent mock voice (edge-tts unreachable from this runner)." >> "$GITHUB_STEP_SUMMARY"; fi
+
+      - name: Upload videos
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: demo-${{ matrix.name }}
+          retention-days: 14
+          if-no-files-found: error
+          path: |
+            **/out/**/*.mp4
+            **/out/**/*.srt
+            **/out/**/*.vtt
+            **/out/**/*.gif
+            **/out/**/*.thumbnail.png
+            **/out/**/*.chapters.txt
+            **/out/**/report.json
+            **/out/**/timeline/*.otio
+            **/out/**/timeline/*.fcpxml
+            build.log
+            !**/out/**/work/**
+            !**/node_modules/**
+
+  # Optional: draft a storyboard with Gemini when the repository has the secret. Skipped otherwise.
+  draft:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      - name: Draft from the example site (templates; Gemini when the secret is set)
+        run: |
+          if [ -n "$GEMINI_API_KEY" ]; then LLM="--llm gemini"; else LLM=""; echo "No GEMINI_API_KEY secret: using the deterministic templates." >> "$GITHUB_STEP_SUMMARY"; fi
+          node bin/dvk.mjs init draft-demo --from examples/self-contained --lang en --duration 30 $LLM
+      - uses: actions/upload-artifact@v4
+        with:
+          name: draft-storyboard
+          path: draft-demo/storyboard.yaml
+          retention-days: 14
+
+  # The unit and integration tests on Linux, and the macOS-only parts on a Mac runner:
+  # the ScreenCaptureKit helper must compile, and desktop scenes must skip cleanly in CI.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq ffmpeg fonts-noto-cjk libxml2-utils
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: npx playwright install --with-deps chromium
+      - run: pip install --user opentimelineio || true
+      - run: npm test
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compile the ScreenCaptureKit helper
+        run: |
+          swiftc -O src/desktop/capture.swift -o dvk-capture
+          ./dvk-capture --check || echo "Screen Recording is not granted on CI runners (expected)"
+      - name: Desktop scene tests (mock recorder; real recording is skipped in CI)
+        run: |
+          brew install ffmpeg >/dev/null
+          npx playwright install chromium
+          node --test test/desktop.test.mjs test/tts.test.mjs

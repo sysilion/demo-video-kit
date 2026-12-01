@@ -11,6 +11,7 @@
 
 Picks:
 
+- No voice available (CI, offline): `voice: { backend: mock }` or `DVK_TTS=mock` renders with silent narration of the right length, so timing and captions can still be checked.
 - Korean: `ko-KR-SunHiNeural` (bright, female; good default), `ko-KR-InJoonNeural` (calm, male) or `ko-KR-HyunsuMultilingualNeural` (lively, male; used by `dev-explainer-kr`)
 - English: `en-US-AndrewNeural` (warm, male), `en-US-AriaNeural` (clear, female), `en-US-EmmaNeural` (friendly; good for shorts), `en-US-BrianNeural` (developer content), `en-US-AvaNeural` (expressive; whiteboard), `en-US-ChristopherNeural` (news read)
 

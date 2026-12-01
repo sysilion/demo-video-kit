@@ -102,6 +102,7 @@ async function narrate(sb, scenes, log, work) {
   const { results, voice } = await synthAll(flat, sb.voice, TTS_CACHE(sb), {
     onFallback: (e, fb) => log(`   ! ${sb.voice.backend} failed (${e.message.split("\n")[0]}); falling back to ${fb.backend} (${fb.voice})`),
   });
+  if (voice.backend === "mock") log("   ! narration is a silent placeholder (mock TTS): timing and captions are estimated");
   let k = 0;
   const narr = {};
   for (const s of scenes) {

@@ -66,5 +66,6 @@ For "make a demo for this PR" run `dvk pr --base <base branch> [--lang ko] [--ll
 - **Screens differ between builds:** move the state into `setup:` (fresh DB, seed calls), so the pre-flight, the review and the build each start from scratch.
 - **Real terminal:** `brew install vhs`, then set `vhs: true` on terminal scenes. It falls back to the HTML terminal when vhs is missing.
 - **Rebuilds are incremental.** Unchanged scenes are reused from `.dvk-cache/scenes`, so after editing one scene only that scene is re-recorded. If a browser scene shows stale UI, the app changed without dvk knowing: add `cache: {fingerprint: [../app/src]}` (or `{run: "git -C ../app rev-parse HEAD"}`), or build once with `--no-cache`. `dvk cache clean` empties it.
+- **CI:** copy `.github/workflows/render.yml` to render storyboards on GitHub Actions and get the mp4s as artifacts; it needs no secrets and falls back to a silent placeholder voice (`DVK_TTS_FALLBACK=mock`) when edge-tts is unreachable.
 - **edge-tts is offline:** the build falls back to macOS `say` for the whole video. Rebuild when the network is back. TTS is cached in `.dvk-cache/`.
 - **OCR misses Korean text:** `brew install tesseract-lang`. Page text is checked even without OCR.

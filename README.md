@@ -198,6 +198,14 @@ When the result runs short, it uses `long` variants, a slightly calmer read, the
 
 There is no need to write variants by hand: `--auto-variants simple` trims deterministically, and `--auto-variants llm` asks Gemini's free tier for shorter lines, falling back to `simple` if that fails. The Gemini key is read from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`, and is never printed.
 
+## Rendering on GitHub Actions
+
+[`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards on every push that touches `examples/`, `templates/` or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
+
+It needs no paid service and no secret. If the runner cannot reach the voice service, narration falls back to a silent placeholder of the right length (`DVK_TTS_FALLBACK=mock`), so the render still completes and the summary says so. `DVK_TTS=mock` forces that placeholder, which is also handy for offline work. A `GEMINI_API_KEY` repository secret is optional: with it, the `draft` job writes its storyboard with Gemini; without it the deterministic templates are used. Two more jobs run the tests on Linux and, on a macOS runner, compile the ScreenCaptureKit helper and run the desktop-scene tests.
+
+To use it in your own repository, copy the workflow, install dvk in it (`npm install github:sysilion/demo-video-kit`) and point the matrix at your storyboards.
+
 ## Storyboard
 
 ```yaml
@@ -206,7 +214,7 @@ lang: en
 languages: [en, ko]            # any text can be {en: ..., ko: ...}
 style: clean
 voice:
-  backend: edge                # edge | say | piper | command
+  backend: edge                # edge | say | piper | command | mock (silent placeholder for CI)
   ko: { voice: ko-KR-SunHiNeural }
 serve: ./site                  # local static site → {{base}}
 scenes:
@@ -259,7 +267,7 @@ The log-detective intro was a single 240-line script. Its pipeline was: macOS `s
 npm test
 ```
 
-These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker. The pre-flight and review tests drive headless Chromium against a local page.
+These cover the storyboard parser, timing math, planner, styles, motion rules, safe zones, setup and teardown, VHS tapes, caption wrapping, SRT/VTT output and the checker, plus word-level captions, the render cache, the timeline export, the draft generator, PR demos, desktop scenes (with a mock recorder) and the mock voice. The pre-flight, review, draft, cache and PR tests drive headless Chromium against local pages; none of them needs the network.
 
 ## License
 

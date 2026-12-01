@@ -97,6 +97,13 @@ export const backends = {
     await run("sh", ["-c", `"${bin}" --model "${voice.model}" --output_file "${wav}" < "${txt}"`]);
     return wav;
   },
+  // Placeholder for CI and offline runs: silence of a plausible length, so timing, captions and
+  // the whole pipeline still work when no voice can be reached. Nothing is spoken.
+  async mock({ text, tmp, voice }) {
+    const wav = tmp + ".mock.wav";
+    await run("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "anullsrc=r=48000:cl=mono", "-t", mockDuration(text, voice.rate).toFixed(3), wav]);
+    return { file: wav, words: null, raw: true };
+  },
   // Any CLI (e.g. Kokoro): voice.command with {text_file} {out} {voice} placeholders.
   async command({ text, tmp, voice }) {
     if (!voice.command) throw new Error("command backend needs voice.command");
@@ -109,6 +116,13 @@ export const backends = {
     return out;
   },
 };
+
+// How long a line would take to say: ~14 characters per second (CJK counts double), a beat per pause.
+export function mockDuration(text, rate = 1) {
+  const chars = [...String(text)].reduce((n, ch) => n + (/[\p{L}\p{N}]/u.test(ch) ? (ch.codePointAt(0) > 0x2e7f ? 2 : 1) : 0), 0);
+  const pauses = (String(text).match(/[,.;:!?。、，]/g) || []).length;
+  return Math.max(0.6, (chars * 0.07 + pauses * 0.18) / (typeof rate === "number" && rate > 0 ? rate : 1));
+}
 
 // Synthesize one line, cached by (backend, voice, rate, pitch, text). Returns the trimmed wav,
 // its duration and, when the backend reports them (edge), word boundaries relative to the
@@ -125,7 +139,9 @@ export async function synth(text, voice, cacheDir) {
     const res = await be({ text, tmp, voice });
     const src = typeof res === "string" ? res : res.file;
     let words = typeof res === "string" ? null : res.words;
-    await toWav(src, wav + ".part.wav");
+    // `raw` output (the mock's silence) must not go through the silence trim
+    if (res.raw) await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-ar", "48000", "-ac", "1", wav + ".part.wav"]);
+    else await toWav(src, wav + ".part.wav");
     if (words?.length) {
       // the wav loses its leading silence; shift the boundaries by what was cut
       const head = tmp + ".head.wav";
@@ -150,7 +166,9 @@ export function shiftWords(words, cut, dur) {
 
 // Synthesize all lines; if the primary backend fails anywhere, redo everything with the
 // fallback so the whole video keeps one consistent voice.
-export async function synthAll(lines, voice, cacheDir, { onFallback, concurrency = 4 } = {}) {
+//   DVK_TTS=<backend>            use this backend instead of the storyboard's (DVK_TTS=mock for offline runs)
+//   DVK_TTS_FALLBACK=<backend>   one more fallback after the storyboard's own (DVK_TTS_FALLBACK=mock in CI)
+export async function synthAll(lines, voice, cacheDir, { onFallback, concurrency = 4, env = process.env } = {}) {
   const go = async (v) => {
     const res = new Array(lines.length);
     let i = 0;
@@ -158,13 +176,18 @@ export async function synthAll(lines, voice, cacheDir, { onFallback, concurrency
     await Promise.all(Array.from({ length: Math.min(concurrency, lines.length) }, worker));
     return res;
   };
-  try {
-    return { results: await go(voice), voice };
-  } catch (e) {
-    if (!voice.fallback || voice.fallback === voice.backend) throw e;
-    const fb = { ...voice, backend: voice.fallback, voice: voice.fallbackVoice, rate: voice.rate };
-    onFallback?.(e, fb);
-    return { results: await go(fb), voice: fb };
+  const first = env.DVK_TTS && backends[env.DVK_TTS] ? { ...voice, backend: env.DVK_TTS } : voice;
+  const chain = [...new Set([voice.fallback, env.DVK_TTS_FALLBACK].filter((b) => b && b !== first.backend))];
+  let v = first;
+  for (let i = 0; ; i++) {
+    try {
+      return { results: await go(v), voice: v };
+    } catch (e) {
+      if (i >= chain.length) throw e;
+      const fb = { ...voice, backend: chain[i], voice: chain[i] === voice.fallback ? voice.fallbackVoice : chain[i], rate: voice.rate };
+      onFallback?.(e, fb);
+      v = fb;
+    }
   }
 }
 
