@@ -35,6 +35,7 @@ npm run example                   # writes examples/self-contained/out/
 | `examples/` | storyboards the render workflow builds on every push |
 | `skills/demo-video/` | the agent skill (`skill/` is a symlink to it) |
 | `docs/storyboard.md` | the storyboard reference |
+| `site/` | the onboarding site (VitePress), deployed by the `pages` workflow; not part of the npm package |
 | `test/` | `node:test` files, one per area |
 
 ## Tests

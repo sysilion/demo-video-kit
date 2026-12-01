@@ -15,6 +15,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 - The skill installs with `npx skills add sysilion/demo-video-kit`, `gh skill install sysilion/demo-video-kit demo-video`, or as a Claude Code plugin (`claude plugin marketplace add sysilion/demo-video-kit`, then `claude plugin install demo-video@demo-video-kit`).
 - A publish workflow that sends a GitHub Release to npm with provenance.
 - `CHANGELOG.md`, `CONTRIBUTING.md`, `CODE_OF_CONDUCT.md`, `SECURITY.md`, and issue and pull request templates.
+- An onboarding site in Korean and English (`site/`, VitePress), deployed to GitHub Pages.
 
 ### Changed
 
