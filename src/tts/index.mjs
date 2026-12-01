@@ -164,6 +164,12 @@ export function shiftWords(words, cut, dur) {
   return words.map((w) => ({ text: w.text, start: r(w.start), end: r(w.end) }));
 }
 
+// Length of a line if it has been synthesized before (no network, no synthesis): for live previews.
+export function cachedDuration(text, voice, cacheDir) {
+  const wav = path.join(cacheDir, `${hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text)}.wav`);
+  try { return fs.existsSync(wav) ? probeDuration(wav) : null; } catch { return null; }
+}
+
 // Synthesize all lines; if the primary backend fails anywhere, redo everything with the
 // fallback so the whole video keeps one consistent voice.
 //   DVK_TTS=<backend>            use this backend instead of the storyboard's (DVK_TTS=mock for offline runs)

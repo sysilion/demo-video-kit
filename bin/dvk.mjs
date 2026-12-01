@@ -24,6 +24,7 @@ import YAML from "yaml";
 import { clean } from "../src/clean.mjs";
 import { learnStyle } from "../src/stylelearn.mjs";
 import { serve as serveMcp } from "../src/mcp.mjs";
+import { studio } from "../src/studio.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -72,6 +73,11 @@ usage:
   dvk check --dry-run [storyboard]    pre-flight: run browser actions fast, report missing selectors,
                                       failed navigations and console errors (build runs this first)
   dvk validate [storyboard]           parse + print scene summary, no rendering
+  dvk studio [storyboard] [--port 4173] [--lang ko] [--open]
+                                      local web app: scene timeline with thumbnails, player for the last build and per-scene
+                                      clips, inline editing of narration/style/duration with a live plan preview, re-render
+                                      (scene cache), QA issues that jump to their timestamp. Edits the YAML in place and
+                                      keeps comments. Listens on 127.0.0.1 only
   dvk mcp                             MCP server on stdio (tools: init_from, plan, review, check, build, qa, list_styles,
                                       translate).  claude mcp add dvk -- npx -y github:sysilion/demo-video-kit mcp
   dvk voices [edge|say] [--lang ko]   list TTS voices
@@ -234,6 +240,12 @@ async function main() {
       const dir = path.join(outDir(sb, { target: sb.length }), "review");
       const r = await review(sb, { scenes, dir, startServers, captureTerminal });
       if (r.problems.length) process.exit(1);
+      return;
+    }
+    case "studio": {
+      const st = await studio(sbFile(pos[0]), { port: flags.port ? Number(flags.port) : 4173, lang: flags.lang });
+      if (flags.open && has("open")) (await import("node:child_process")).spawn("open", [st.url], { stdio: "ignore", detached: true }).unref();
+      await new Promise(() => {});   // until Ctrl+C
       return;
     }
     case "mcp": {
