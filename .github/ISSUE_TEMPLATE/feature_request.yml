@@ -1,0 +1,29 @@
+name: Feature request
+description: A scene type, style, command or option you would like
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to make
+      description: The video or workflow you have in mind, and where dvk gets in the way today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: What you would like
+      description: How it could look in a storyboard or on the command line.
+      render: yaml
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: What you do instead for now
+  - type: checkboxes
+    id: constraints
+    attributes:
+      label: Constraints
+      description: dvk only depends on free tools, and never uploads or posts without a confirmation.
+      options:
+        - label: This works with free tools only (no paid API is required)
+        - label: I could send a pull request for this

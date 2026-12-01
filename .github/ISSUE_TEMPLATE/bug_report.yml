@@ -1,0 +1,64 @@
+name: Bug report
+description: A build fails, or the video, captions or report come out wrong
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you ran, what you expected and what you got instead.
+    validations:
+      required: true
+  - type: textarea
+    id: storyboard
+    attributes:
+      label: Storyboard
+      description: The smallest storyboard that shows the problem. Remove secrets and private URLs first.
+      render: yaml
+  - type: textarea
+    id: output
+    attributes:
+      label: Command and output
+      description: The dvk command and what it printed. The QA report (`out/qa.md`) helps when the video itself is wrong.
+      render: shell
+  - type: input
+    id: version
+    attributes:
+      label: dvk version
+      description: Output of `dvk --version`, or the commit if you run from a clone.
+    validations:
+      required: true
+  - type: input
+    id: env
+    attributes:
+      label: OS and Node version
+      placeholder: macOS 15.1, Node 22.11
+    validations:
+      required: true
+  - type: textarea
+    id: doctor
+    attributes:
+      label: dvk doctor
+      description: Output of `dvk doctor`.
+      render: shell
+  - type: dropdown
+    id: area
+    attributes:
+      label: Area
+      options:
+        - Storyboard parsing
+        - Narration and voices
+        - Browser recording
+        - Desktop recording (macOS)
+        - Terminal and code scenes
+        - Captions
+        - Styles and motion
+        - Assembly (ffmpeg), cuts and exports
+        - QA report and checks
+        - Translate
+        - Clean or style learn
+        - Studio
+        - MCP server
+        - Publish
+        - Install and packaging
+        - Something else
