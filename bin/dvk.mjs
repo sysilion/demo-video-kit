@@ -26,6 +26,7 @@ import { learnStyle } from "../src/stylelearn.mjs";
 import { serve as serveMcp } from "../src/mcp.mjs";
 import { studio } from "../src/studio.mjs";
 import { publish, PublishError } from "../src/publish.mjs";
+import { analyzeBeats, clickTrack } from "../src/beats.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -86,6 +87,8 @@ usage:
                                       keeps comments. Listens on 127.0.0.1 only
   dvk mcp                             MCP server on stdio (tools: init_from, plan, review, check, build, qa, list_styles,
                                       translate).  claude mcp add dvk -- npx -y github:sysilion/demo-video-kit mcp
+  dvk beats <music file>              tempo and beat times of a music file (what music.beatSync aligns cuts to)
+  dvk clicktrack <out.wav> [--bpm 120] [--seconds 16]   write a synthetic click track (for trying beat sync; no music is bundled)
   dvk voices [edge|say] [--lang ko]   list TTS voices
   dvk doctor                          check external tools
 
@@ -98,7 +101,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music"].includes(k)) flags[k] = argv[++i];
+    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music", "bpm", "seconds"].includes(k)) flags[k] = argv[++i];
     // flags that may or may not take a value: --transcript [words.json], --zoom [1.8]
     else if (k === "transcript" && /\.(json)$/i.test(argv[i + 1] || "")) flags[k] = argv[++i];
     else if (k === "zoom" && /^\d+(\.\d+)?$/.test(argv[i + 1] || "")) flags[k] = parseFloat(argv[++i]);
@@ -139,7 +142,13 @@ const fitCache = new Map();
 async function fitTarget(file, sb) {
   if (!sb.translate.fit || sb.lang === sb.defaultLang || sb.length) return undefined;
   const k = path.resolve(sbFile(file));
-  if (!fitCache.has(k)) { const base = await load(file, sb.defaultLang); fitCache.set(k, Math.round((await estimateTimeline(base, base.scenes)).total * 10) / 10); }
+  if (!fitCache.has(k)) {
+    const base = await load(file, sb.defaultLang);
+    // the original's real length when it has been built, its estimate otherwise
+    let total = null;
+    try { total = JSON.parse(fs.readFileSync(path.join(outDir(base), "report.json"), "utf8")).total; } catch {}
+    fitCache.set(k, Math.round((total ?? (await estimateTimeline(base, base.scenes)).total) * 10) / 10);
+  }
   return fitCache.get(k);
 }
 
@@ -206,7 +215,7 @@ async function main() {
           try {
             const fit = target === undefined ? await fitTarget(pos[0], sb) : undefined;
             if (fit) console.log(`translate: fitting ${lang} to the ${sb.defaultLang} length (${fit}s)`);
-            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target: target ?? fit, autoVariants: flags["auto-variants"], cache: !flags["no-cache"],
+            const r = await build(sb, { fast: !!flags.fast, check: !flags["no-check"], only: flags.only?.split(","), target: target ?? fit, fitted: target === undefined && !!fit, autoVariants: flags["auto-variants"], cache: !flags["no-cache"],
               qa: flags["no-qa"] || flags.only ? false : flags.strict ? "strict" : true });
             summary.push(r);
           } catch (e) { if (!e.report) throw e; console.error(`✗ ${e.message}`); summary.push(e.report); failed = true; }
@@ -253,6 +262,19 @@ async function main() {
       const r = await publish(sb, { dir: outDir(sb, { target: sb.length }), youtube: !!flags.youtube, x: !!flags.x, yes: !!flags.yes, dryRun: !!flags["dry-run"],
         privacy: flags.privacy === true ? undefined : flags.privacy });
       if (r.cancelled) process.exit(1);
+      return;
+    }
+    case "beats": {
+      if (!pos[0]) throw new Error("usage: dvk beats <music file>");
+      const a = analyzeBeats(path.resolve(pos[0]));
+      console.log(`${a.bpm ?? "?"} BPM, ${a.beats.length} beats, ${a.downbeats.length} downbeats in ${a.duration.toFixed(1)}s (${a.engine})`);
+      console.log(a.beats.slice(0, 16).map((b) => b.toFixed(2)).join(" ") + (a.beats.length > 16 ? " …" : ""));
+      return;
+    }
+    case "clicktrack": {
+      if (!pos[0]) throw new Error("usage: dvk clicktrack <out.wav> [--bpm 120] [--seconds 16]");
+      const f = clickTrack(path.resolve(pos[0]), { bpm: Number(flags.bpm) || 120, seconds: Number(flags.seconds) || 16 });
+      console.log(f);
       return;
     }
     case "studio": {
@@ -313,7 +335,7 @@ async function main() {
       if (flags.build) for (const lang of r.to) {
         const sb = await load(f, lang);
         const target = sb.length ?? Math.round(ref.total * 10) / 10;
-        await build(sb, { target, check: !flags["no-check"], cache: !flags["no-cache"], qa: !flags["no-qa"] });
+        await build(sb, { target, fitted: !sb.length, check: !flags["no-check"], cache: !flags["no-cache"], qa: !flags["no-qa"] });
       } else console.log(`next: dvk build ${f} --lang ${r.to.join(" | ")}   (add --duration ${Math.round(ref.total)} to fit the ${r.from} length, or run dvk translate --build)`);
       return;
     }

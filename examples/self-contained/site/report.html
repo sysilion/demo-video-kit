@@ -1,0 +1,51 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tasklet · Weekly report</title>
+<style>
+:root{--bg:#f6f5f1;--card:#fff;--ink:#1b1a1f;--mute:#6b6875;--acc:#6d28d9;--ok:#059669;--line:#e5e2ea}
+*{box-sizing:border-box}body{margin:0;background:var(--bg);color:var(--ink);font:18px/1.5 "Pretendard","Apple SD Gothic Neo",ui-sans-serif,system-ui,-apple-system,sans-serif}
+header{display:flex;align-items:center;gap:14px;padding:22px 48px;border-bottom:1px solid var(--line);background:var(--card)}
+header b{font-size:26px;letter-spacing:-.02em}header .logo{width:36px;height:36px;border-radius:10px;background:linear-gradient(135deg,#7c3aed,#db2777)}
+main{max-width:900px;margin:48px auto;padding:0 32px}
+.panel{background:var(--card);border:1px solid var(--line);border-radius:18px;padding:28px 30px}
+h1{margin:0 0 6px;font-size:34px;letter-spacing:-.02em}.sub{color:var(--mute);margin:0 0 22px}
+button{font:inherit;font-weight:650;border:0;border-radius:12px;padding:12px 24px;background:var(--acc);color:#fff;cursor:pointer}
+#wait{display:none;align-items:center;gap:14px;color:var(--mute);margin-top:24px}
+#wait i{width:26px;height:26px;border:4px solid #ddd;border-top-color:var(--acc);border-radius:50%;animation:spin 1s linear infinite}@keyframes spin{to{transform:rotate(360deg)}}
+#chart{display:none;margin-top:24px;align-items:flex-end;gap:18px;height:220px}
+#chart div{flex:1;border-radius:10px 10px 0 0;background:linear-gradient(#8b5cf6,#6d28d9);display:flex;align-items:flex-end;justify-content:center;color:#fff;font-weight:700;padding-bottom:8px;animation:grow .6s ease both}
+@keyframes grow{from{height:0}}
+#total{display:none;margin-top:18px;font-size:22px;font-weight:700;color:var(--ok)}
+</style>
+</head>
+<body>
+<header><div class="logo"></div><b>Tasklet</b></header>
+<main><div class="panel">
+  <h1 id="h">Weekly report</h1>
+  <p class="sub" id="s">Everything you finished this week, counted on this device.</p>
+  <button id="run">Build report</button>
+  <div id="wait"><i></i><span id="w">Crunching a week of tasks…</span></div>
+  <div id="chart"></div>
+  <div id="total"></div>
+</div></main>
+<script>
+// ?lang=ko switches the copy; ?wait=6 sets how long the (pretend) crunching takes, in seconds
+const p = new URLSearchParams(location.search), ko = p.get("lang") === "ko", wait = Number(p.get("wait") || 6);
+if (ko) { h.textContent = "주간 리포트"; s.textContent = "이번 주에 끝낸 일을, 이 기기에서 바로 집계합니다."; run.textContent = "리포트 만들기"; w.textContent = "일주일 치 할 일을 집계하는 중…"; document.documentElement.lang = "ko"; }
+run.onclick = () => {
+  run.disabled = true; document.getElementById("wait").style.display = "flex";
+  setTimeout(() => {
+    document.getElementById("wait").style.display = "none";
+    const days = ko ? ["월", "화", "수", "목", "금"] : ["Mon", "Tue", "Wed", "Thu", "Fri"], n = [4, 7, 5, 9, 6];
+    chart.style.display = "flex";
+    chart.innerHTML = n.map((v, i) => `<div style="height:${v * 22}px;animation-delay:${i * 80}ms">${v}</div>`).join("");
+    chart.insertAdjacentHTML("beforeend", "");
+    total.style.display = "block"; total.id = "total"; total.textContent = ko ? "이번 주 31개 완료" : "31 tasks done this week";
+    document.body.dataset.ready = "1";
+  }, wait * 1000);
+};
+</script>
+</body>
+</html>

@@ -1,0 +1,84 @@
+# Round-4 features on the self-contained example: idle/loading compression, beat-synced music,
+# the quality report, and a second language added with `dvk translate`.
+#
+#   node ../../bin/dvk.mjs clicktrack click.wav --bpm 120 --seconds 16   # a synthetic click track (no music is bundled)
+#   dvk build examples/self-contained/storyboard-report.yaml             # ends with the QA report (qa.md)
+#   dvk translate examples/self-contained/storyboard-report.yaml --to en # the en: lines below were written by this command
+title:
+  ko: Tasklet 주간 리포트
+  en: Tasklet Weekly Report
+name: tasklet-report
+style: clean
+lang: ko
+translate:
+  glossary: [ Tasklet ] # product names are never translated
+
+voice:
+  backend: edge
+  fallback: say
+
+serve: ./site
+idle: { mode: speed, speed: 6 } # waiting for the report is fast-forwarded with a ⏩ badge
+music:
+  file: ./click.wav
+  volume: 0.22
+  beatSync: { window: 0.25, pops: true } # cuts land on the beat; pops prefer the downbeat
+sfx: { pop: pop }
+outputs:
+  formats: [ 16x9 ]
+  gif: false
+check:
+  expect: [Tasklet]
+  preflightTimeout: 15 # the report takes nine seconds to appear; the dry run waits for it
+
+scenes:
+  - id: intro
+    type: card
+    chapter:
+      ko: 소개
+      en: Introduction
+    kicker:
+      ko: 새 기능
+      en: New Feature
+    title:
+      ko: 주간 리포트
+      en: Weekly Report
+    subtitle:
+      ko: 이번 주에 끝낸 일을 **한눈에**.
+      en: See what you finished **this week** at a glance.
+    narration:
+      ko: Tasklet에 주간 리포트가 생겼습니다. 이번 주에 끝낸 일을 한눈에 볼 수 있어요.
+      en: The Weekly Report for Tasklet is here. See what you finished this week at a glance.
+
+  - id: report
+    type: browser
+    priority: 9
+    chapter:
+      ko: 리포트 만들기
+      en: Create Report
+    url: { ko: "{{base}}/report.html?lang=ko&wait=9", en: "{{base}}/report.html?lang=en&wait=9" }
+    zoomPage: 1.4
+    narration:
+      ko: 버튼 하나로 일주일 치 기록을 집계합니다.
+      en: Aggregate a week's worth of data with a single button.
+    actions:
+      - click: "#run"
+      # nine seconds of crunching. Narration ends long before: the rest of the wait is fast-forwarded (idle:)
+      - waitFor: { function: "document.body.dataset.ready === '1'" }
+      - highlight: "#total"
+        hold: 1.6
+
+  - id: outro
+    type: card
+    align: center
+    chapter: false
+    title: Tasklet
+    pops:
+      - { text: { ko: 무료, en: Free }, at: 1.1, pos: top-right }
+    subtitle:
+      ko: 무료 오픈소스 · tasklet.example
+      en: Free Open Source · tasklet.example
+    narration:
+      ko: Tasklet. 지금 바로 써 보세요.
+      en: Try Tasklet now.
+languages: [ ko, en ]
