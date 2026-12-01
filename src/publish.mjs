@@ -10,7 +10,7 @@ import path from "node:path";
 import readline from "node:readline";
 import { firstMp4, fmtClock, readJson } from "./util.mjs";
 
-export class PublishError extends Error {}
+export class PublishError extends Error { label = "publish"; }
 export const PRIVACY = ["private", "unlisted", "public"];
 const cfgDir = (home = os.homedir()) => path.join(process.env.XDG_CONFIG_HOME || path.join(home, ".config"), "dvk");
 

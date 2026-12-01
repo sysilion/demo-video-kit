@@ -8,7 +8,7 @@ import { captionCuesFor, encodeClip, encodeFrames, ffmetadata, formatSize, gif, 
   padSegment, renderCaptionPNGs, renderFormat, renderWordCaptions, thumbnail } from "./compose.mjs";
 import { desktopSupport, fallbackScene, recordDesktop } from "./desktop.mjs";
 import { exportTimeline } from "./export.mjs";
-import { applyPlan, planFit, printPlan } from "./fit.mjs";
+import { applyPlan, planFit, printPlan, withShortVariants } from "./fit.mjs";
 import { compressClip, frameGaps, idleSummary, mapFrom, planIdle, remapConcat, remapCues, renderBadge, stillSpans } from "./idle.mjs";
 import { narrate } from "./narrate.mjs";
 import { outDir, printTable } from "./output.mjs";
@@ -17,8 +17,6 @@ import { launchBrowser, popTime, recordScene } from "./record.mjs";
 import { captionArea, findIntrusions, intersects, zonesFor } from "./safezones.mjs";
 import { startServers } from "./servers.mjs";
 import { ensureSfx, sfxEvents } from "./sfx.mjs";
-import { addShortVariants } from "./shorten.mjs";
-import { pronounce } from "./storyboard.mjs";
 import { canvasColor } from "./styles.mjs";
 import { captureTerminal } from "./terminal.mjs";
 import { chapters as makeChapters, placeCues, round, timeline } from "./timing.mjs";
@@ -188,11 +186,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
   // terminal line counts feed the action estimates
   scenes = scenes.map((s) => (s.type === "terminal" ? { ...s, steps: s.steps.map((st, i) => ({ ...st, lines: term[s.id][i].lines })) } : s));
   const mode = autoVariants ?? sb.lengthOpts.autoVariants;
-  if (target && mode && mode !== "off") {
-    scenes = scenes.map((s) => ({ ...s }));
-    await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: cachePath(sb.baseDir, "llm"), log,
-      authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
-  }
+  if (target && mode && mode !== "off") scenes = await withShortVariants(sb, scenes, mode, log);
 
   // your own voice: cut the take into lines (or load the per-line files); missing lines stay with TTS
   let recorded = null;

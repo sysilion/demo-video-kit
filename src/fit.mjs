@@ -1,8 +1,12 @@
 // Length fitting: estimate every scene, run the planner, apply its plan to the scenes.
+import path from "node:path";
 import { speak } from "./narrate.mjs";
+import { outDir } from "./output.mjs";
 import { estimateActions, plan } from "./planner.mjs";
+import { addShortVariants } from "./shorten.mjs";
+import { pronounce } from "./storyboard.mjs";
 import { buildCues } from "./timing.mjs";
-import { probeDuration } from "./util.mjs";
+import { cachePath, probeDuration } from "./util.mjs";
 
 // Synthesizes every narration variant at the base rate (cached), estimates action time and
 // runs the planner. `corr` carries measured/estimated ratios from a previous recording pass.
@@ -55,4 +59,19 @@ export function printPlan(p, log = console.log) {
   }
   for (const n of p.notes) log(`  · ${n}`);
   log("");
+}
+
+/** Copies of the scenes with an auto-generated `short` narration variant where they have none (mode: simple | llm). */
+export async function withShortVariants(sb, scenes, mode, log) {
+  const out = scenes.map((s) => ({ ...s }));
+  await addShortVariants(out, { mode, lang: sb.lang, cacheDir: cachePath(sb.baseDir, "llm"), log,
+    authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
+  return out;
+}
+
+/** What a review sheet shows: the chosen scenes, fitted to the target length when the storyboard has one, and its folder. */
+export async function fitForReview(sb, only) {
+  let scenes = only?.length ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
+  if (sb.length) { const p = await planFit(sb, scenes, sb.length); ({ scenes, sb } = applyPlan(sb, scenes, p)); }
+  return { sb, scenes, dir: path.join(outDir(sb, { target: sb.length }), "review") };
 }

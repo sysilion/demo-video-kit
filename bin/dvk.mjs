@@ -2,31 +2,32 @@
 // dvk: demo-video-kit CLI
 import fs from "node:fs";
 import path from "node:path";
+import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
-import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
-import { applyPlan, build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, serveStatic, startServers } from "../src/build.mjs";
-import { initFrom } from "../src/draft.mjs";
-import { prDemo } from "../src/pr.mjs";
-import { captureHelper, desktopSupport } from "../src/desktop.mjs";
-import { launchBrowser } from "../src/record.mjs";
-import { review } from "../src/review.mjs";
-import { parseLength } from "../src/planner.mjs";
-import { PRESETS } from "../src/styles.mjs";
-import { addShortVariants } from "../src/shorten.mjs";
-import { pronounce } from "../src/storyboard.mjs";
-import { listVoices } from "../src/tts/index.mjs";
-import { cachePath, has } from "../src/util.mjs";
-import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
-import { runQa } from "../src/qa.mjs";
-import { autoTranslate, translateFile, TranslateError } from "../src/translate.mjs";
-import { estimateTimeline } from "../src/review.mjs";
 import YAML from "yaml";
-import { clean } from "../src/clean.mjs";
-import { learnStyle } from "../src/stylelearn.mjs";
-import { serve as serveMcp } from "../src/mcp.mjs";
-import { studio } from "../src/studio.mjs";
-import { publish, PublishError } from "../src/publish.mjs";
+import { findAsr } from "../src/asr.mjs";
 import { analyzeBeats, clickTrack } from "../src/beats.mjs";
+import { build, captureTerminal, outDir, planFit, preflight, printPlan, runCheck, serveStatic, startServers } from "../src/build.mjs";
+import { cacheInfo, cleanCache, fmtBytes } from "../src/cache.mjs";
+import { clean } from "../src/clean.mjs";
+import { captureHelper, desktopSupport } from "../src/desktop.mjs";
+import { initFrom } from "../src/draft.mjs";
+import { fitForReview, withShortVariants } from "../src/fit.mjs";
+import { readGeminiKey } from "../src/gemini.mjs";
+import { serve as serveMcp } from "../src/mcp.mjs";
+import { parseLength } from "../src/planner.mjs";
+import { prDemo } from "../src/pr.mjs";
+import { publish } from "../src/publish.mjs";
+import { runQa } from "../src/qa.mjs";
+import { launchBrowser } from "../src/record.mjs";
+import { estimateTimeline, review } from "../src/review.mjs";
+import { loadStoryboard, StoryboardError } from "../src/storyboard.mjs";
+import { studio } from "../src/studio.mjs";
+import { learnStyle } from "../src/stylelearn.mjs";
+import { PRESETS } from "../src/styles.mjs";
+import { autoTranslate, translateFile } from "../src/translate.mjs";
+import { listVoices } from "../src/tts/index.mjs";
+import { has, readJson } from "../src/util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const USAGE = `dvk — scripted demo videos from a storyboard
@@ -95,6 +96,9 @@ usage:
 
 storyboard defaults to ./storyboard.yaml`;
 
+// flags that take a value (--flag value or --flag=value); every other flag is a boolean
+const VALUE_FLAGS = new Set(["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages",
+  "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music", "bpm", "seconds"]);
 const argv = process.argv.slice(2);
 const flags = {}, pos = [];
 for (let i = 0; i < argv.length; i++) {
@@ -102,7 +106,7 @@ for (let i = 0; i < argv.length; i++) {
   if (a.startsWith("--")) {
     const [k, v] = a.slice(2).split("=");
     if (v !== undefined) flags[k] = v;
-    else if (["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages", "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music", "bpm", "seconds"].includes(k)) flags[k] = argv[++i];
+    else if (VALUE_FLAGS.has(k)) flags[k] = argv[++i];
     // flags that may or may not take a value: --transcript [words.json], --zoom [1.8]
     else if (k === "transcript" && /\.(json)$/i.test(argv[i + 1] || "")) flags[k] = argv[++i];
     else if (k === "zoom" && /^\d+(\.\d+)?$/.test(argv[i + 1] || "")) flags[k] = parseFloat(argv[++i]);
@@ -114,6 +118,8 @@ if (flags.version || cmd === "version" || cmd === "-v" || cmd === "-V") {
   console.log(JSON.parse(fs.readFileSync(path.join(HERE, "..", "package.json"), "utf8")).version);
   process.exit(0);
 }
+// --llm gemini | --llm (gemini) | DVK_LLM
+const llmFlag = () => (flags.llm === true ? "gemini" : flags.llm ?? process.env.DVK_LLM);
 
 const sbFile = (file) => {
   const f = file || (fs.existsSync("storyboard.yaml") ? "storyboard.yaml" : fs.existsSync("storyboard.yml") ? "storyboard.yml" : "storyboard.json");
@@ -150,8 +156,7 @@ async function fitTarget(file, sb) {
   if (!fitCache.has(k)) {
     const base = await load(file, sb.defaultLang);
     // the original's real length when it has been built, its estimate otherwise
-    let total = null;
-    try { total = JSON.parse(fs.readFileSync(path.join(outDir(base), "report.json"), "utf8")).total; } catch {}
+    const total = readJson(path.join(outDir(base), "report.json"))?.total;
     fitCache.set(k, Math.round((total ?? (await estimateTimeline(base, base.scenes)).total) * 10) / 10);
   }
   return fitCache.get(k);
@@ -161,9 +166,8 @@ async function main() {
   switch (cmd) {
     case "init": {
       if (flags.from) {
-        const llm = flags.llm === true ? "gemini" : flags.llm ?? process.env.DVK_LLM;
         const r = await initFrom(flags.from, { dir: pos[0], lang: flags.lang || "en", style: flags.style, duration: flags.duration ? parseLength(flags.duration) : undefined,
-          llm, url: flags.url, pages: flags.pages ? Number(flags.pages) : 4, force: !!flags.force,
+          llm: llmFlag(), url: flags.url, pages: flags.pages ? Number(flags.pages) : 4, force: !!flags.force,
           deps: { launchBrowser, serveStatic, preflight, loadStoryboard } });
         console.log(`\ndraft: ${r.file}`);
         for (const n of r.draft.notes) console.log(`  · ${n}`);
@@ -188,9 +192,8 @@ async function main() {
       return;
     }
     case "pr": {
-      const llm = flags.llm === true ? "gemini" : flags.llm ?? process.env.DVK_LLM;
       const r = await prDemo({ repo: flags.repo || ".", base: flags.base || "main", head: flags.head || "HEAD", lang: flags.lang || "en", style: flags.style,
-        duration: flags.duration ? parseLength(flags.duration) : undefined, llm, url: flags.url, out: flags.out, comment: flags.comment,
+        duration: flags.duration ? parseLength(flags.duration) : undefined, llm: llmFlag(), url: flags.url, out: flags.out, comment: flags.comment,
         assetsUrl: flags["assets-url"], upload: !!flags.upload, doBuild: !flags["no-build"],
         deps: { launchBrowser, serveStatic, loadStoryboard, preflight, build: (sb, o) => build(sb, { ...o, cache: !flags["no-cache"] }) } });
       console.log(`\nstoryboard: ${r.storyboard}`);
@@ -240,11 +243,7 @@ async function main() {
       if (!target) throw new Error("usage: dvk plan [storyboard] --duration 30   (or set length: in the storyboard)");
       let scenes = sb.scenes;
       const mode = flags["auto-variants"] ?? sb.lengthOpts.autoVariants;
-      if (mode && mode !== "off") {
-        scenes = scenes.map((s) => ({ ...s }));
-        await addShortVariants(scenes, { mode, lang: sb.lang, cacheDir: cachePath(sb.baseDir, "llm"), log: console.log,
-          authFile: sb.lengthOpts.authFile, pronounce: (t, s) => pronounce(t, s.dict) });
-      }
+      if (mode && mode !== "off") scenes = await withShortVariants(sb, scenes, mode, console.log);
       // terminal output size matters for the estimate; use declared output only (no command runs here)
       const p = await planFit(sb, scenes, target, {});
       console.log(`${sb.title} [${sb.lang}${sb.style ? `, style ${sb.style}` : ""}] voice ${sb.voice.voice}`);
@@ -253,11 +252,7 @@ async function main() {
       return;
     }
     case "review": {
-      let sb = await load(pos[0], flags.lang);
-      let scenes = sb.scenes;
-      if (flags.only) scenes = scenes.filter((s) => flags.only.split(",").includes(s.id));
-      if (sb.length) { const p = await planFit(sb, scenes, sb.length); ({ scenes, sb } = applyPlan(sb, scenes, p)); }
-      const dir = path.join(outDir(sb, { target: sb.length }), "review");
+      const { sb, scenes, dir } = await fitForReview(await load(pos[0], flags.lang), flags.only?.split(","));
       const r = await review(sb, { scenes, dir, startServers, captureTerminal });
       if (r.problems.length) process.exit(1);
       return;
@@ -284,7 +279,7 @@ async function main() {
     }
     case "studio": {
       const st = await studio(sbFile(pos[0]), { port: flags.port ? Number(flags.port) : 4173, lang: flags.lang });
-      if (flags.open && has("open")) (await import("node:child_process")).spawn("open", [st.url], { stdio: "ignore", detached: true }).unref();
+      if (flags.open && has("open")) spawn("open", [st.url], { stdio: "ignore", detached: true }).unref();
       await new Promise(() => {});   // until Ctrl+C
       return;
     }
@@ -388,9 +383,8 @@ async function main() {
         ["uvx", "brew install uv  (runs edge-tts without installing)"], ["say", "macOS only (offline fallback voice)"], ["piper", "pipx install piper-tts  (optional)"],
         ["yt-dlp", "brew install yt-dlp  (optional: dvk style learn <URL>)"], ["aubio", "brew install aubio  (optional: beat detection; a built-in detector is used without it)"]];
       for (const [t, hint, req] of tools) console.log(`${has(t) ? "✓" : req ? "✗" : "-"} ${t.padEnd(10)} ${has(t) || hint}`);
-      const asr = (await import("../src/asr.mjs")).findAsr();
+      const asr = findAsr();
       console.log(`${asr ? "✓" : "-"} whisper    ${asr ? (asr.kind === "whisper.cpp" ? `${asr.cmd} (${asr.model})` : `faster-whisper via ${asr.py.join(" ")}`) : "optional (voice: recorded, dvk clean): brew install whisper-cpp + a ggml model, or pip install faster-whisper"}`);
-      const { readGeminiKey } = await import("../src/shorten.mjs");
       console.log(`${readGeminiKey() ? "✓" : "-"} gemini     ${readGeminiKey() ? "key found (translate, --llm, --auto-variants llm)" : "optional: GEMINI_API_KEY or google.key in the auth file (dvk translate, --llm gemini)"}`);
       const ds = desktopSupport();
       console.log(`${ds.ok ? "✓" : "-"} desktop    ${ds.ok ? `macOS window recording (${captureHelper() ? "ScreenCaptureKit helper" : "screencapture; swiftc would enable the ScreenCaptureKit helper"}); needs Screen Recording + Accessibility for this terminal` : ds.why}`);
@@ -418,6 +412,7 @@ async function main() {
 }
 
 main().catch((e) => {
-  console.error(e instanceof StoryboardError ? `storyboard error: ${e.message}` : e instanceof TranslateError ? `translate: ${e.message}` : e instanceof PublishError ? `publish: ${e.message}` : e.stack || e.message);
+  // errors the user can act on carry a label and print as one line; anything else is a bug and prints its stack
+  console.error(e.label ? `${e.label}: ${e.message}` : e.stack || e.message);
   process.exit(1);
 });

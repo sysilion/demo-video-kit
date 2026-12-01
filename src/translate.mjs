@@ -7,13 +7,13 @@ import fs from "node:fs";
 import path from "node:path";
 import YAML from "yaml";
 import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
+import { VARIANTS } from "./planner.mjs";
 import { expandEnv } from "./storyboard.mjs";
+import { isObj } from "./styles.mjs";
 import { cachePath, hash, mkdirp } from "./util.mjs";
 
-export class TranslateError extends Error {}
+export class TranslateError extends Error { label = "translate"; }
 
-const VARIANTS = ["short", "medium", "long"];
-const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 export const LANG_NAMES = { en: "English", ko: "Korean", ja: "Japanese", zh: "Chinese (Simplified)", es: "Spanish", fr: "French", de: "German", pt: "Portuguese (Brazil)",
   it: "Italian", ru: "Russian", hi: "Hindi", id: "Indonesian", vi: "Vietnamese", th: "Thai", ar: "Arabic", tr: "Turkish", nl: "Dutch", pl: "Polish" };
 

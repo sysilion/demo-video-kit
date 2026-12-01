@@ -5,8 +5,10 @@
 import fs from "node:fs";
 import path from "node:path";
 import readline from "node:readline";
+import YAML from "yaml";
 import { loadStoryboard } from "./storyboard.mjs";
-import { applyPlan, build, captureTerminal, outDir, planFit, preflight, runCheck, serveStatic, startServers } from "./build.mjs";
+import { build, captureTerminal, outDir, planFit, preflight, runCheck, serveStatic, startServers } from "./build.mjs";
+import { fitForReview } from "./fit.mjs";
 import { initFrom } from "./draft.mjs";
 import { launchBrowser } from "./record.mjs";
 import { estimateTimeline, review } from "./review.mjs";
@@ -62,7 +64,7 @@ export const HANDLERS = {
     const styles = Object.entries(PRESETS).map(([name, v]) => ({ name, description: v.description, builtIn: true }));
     if (a.storyboard) {
       const sb = await load(a);
-      try { const doc = (await import("yaml")).default.parse(fs.readFileSync(sb.file, "utf8")); for (const [name, v] of Object.entries(loadCustomStyles(doc.styles, sb.baseDir))) styles.push({ name, description: v.description || "custom", builtIn: false }); } catch {}
+      try { const doc = YAML.parse(fs.readFileSync(sb.file, "utf8")); for (const [name, v] of Object.entries(loadCustomStyles(doc.styles, sb.baseDir))) styles.push({ name, description: v.description || "custom", builtIn: false }); } catch {}
       return { summary: `${styles.length} styles; the storyboard uses ${sb.style || "no preset"}`, current: sb.style, styles };
     }
     return { summary: `${styles.length} built-in styles`, styles };
@@ -84,10 +86,7 @@ export const HANDLERS = {
     return { summary: `plan for ${p.target}s → ${p.total.toFixed(1)}s ${p.within ? "(fits)" : "(does NOT fit)"}; rate ×${p.rate}${p.dropped.length ? `; dropped: ${p.dropped.join(", ")}` : ""}`, ...p };
   },
   async review(a, { log }) {
-    let sb = await load(a), scenes = sb.scenes;
-    if (a.only?.length) scenes = scenes.filter((s) => a.only.includes(s.id));
-    if (sb.length) { const p = await planFit(sb, scenes, sb.length); ({ scenes, sb } = applyPlan(sb, scenes, p)); }
-    const dir = path.join(outDir(sb, { target: sb.length }), "review");
+    const { sb, scenes, dir } = await fitForReview(await load(a), a.only);
     const r = await review(sb, { scenes, dir, startServers, captureTerminal, log });
     return { summary: `${r.sheets.length} sheet(s), estimated ${r.estimate.total.toFixed(1)}s, ${r.problems.length} problem(s)`, dir, sheets: r.sheets, problems: r.problems, total: r.estimate.total };
   },

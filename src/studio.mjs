@@ -11,15 +11,13 @@ import { fileURLToPath } from "node:url";
 import YAML from "yaml";
 import { expandEnv, loadStoryboard } from "./storyboard.mjs";
 import { build as realBuild, outDir, planFit } from "./build.mjs";
-import { estimateScene, estimateStarts } from "./planner.mjs";
+import { estimateScene, estimateStarts, VARIANTS } from "./planner.mjs";
 import { cachedDuration, mockDuration } from "./tts/index.mjs";
-import { PRESETS, loadCustomStyles } from "./styles.mjs";
+import { isObj, loadCustomStyles, PRESETS } from "./styles.mjs";
 import { isLangMap } from "./translate.mjs";
 import { cachePath, firstLine, firstMp4, mkdirp, readJson, round3, run } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
-const VARIANTS = ["short", "medium", "long"];
-const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
 
 // --- YAML edits -----------------------------------------------------------------------------
 // Where a scene's narration for `lang` lives: through language maps and the variant that is in use.

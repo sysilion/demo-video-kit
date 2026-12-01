@@ -38,7 +38,7 @@ const DEFAULT_VOICES = {
   say: { en: "Samantha", ko: "Yuna", ja: "Kyoko", zh: "Tingting", es: "Mónica", fr: "Thomas", de: "Anna", pt: "Luciana", it: "Alice" },
 };
 
-export class StoryboardError extends Error {}
+export class StoryboardError extends Error { label = "storyboard error"; }
 
 export function loadStoryboard(file, opts = {}) {
   const abs = path.resolve(file);
