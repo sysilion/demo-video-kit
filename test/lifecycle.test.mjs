@@ -45,7 +45,7 @@ for (const [name, go] of [
 }
 
 for (const [where, signal, code, args, opts, ready] of [
-  ["during setup", "SIGINT", 130, ["check", "--dry-run"], { setup: [{ run: "sleep 30" }] }, /setup: sleep 30/],
+  ["during setup", "SIGINT", 130, ["check", "--dry-run"], { setup: [{ run: "sleep 4; echo late > late" }] }, /setup: sleep 4/],
   ["during a recording", "SIGTERM", 143, ["preview", "a"], { actions: [{ pause: 30 }] }, /3\/6 recording/],
 ]) {
   test(`${signal} ${where}: services stop, teardown runs, exit code ${code}`, { skip: !has("ffmpeg") }, async () => {
@@ -65,6 +65,7 @@ for (const [where, signal, code, args, opts, ready] of [
     assert.equal(await closed, code, out);
     assert.equal(await up(p.port), false, "service stopped");
     assert.ok(p.tornDown(), "teardown ran to its end");
+    if (opts.setup) { await new Promise((r) => setTimeout(r, 3500)); assert.ok(!fs.existsSync(path.join(p.dir, "late")), "the setup command was stopped too"); }
   });
 }
 

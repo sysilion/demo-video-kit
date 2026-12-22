@@ -17,7 +17,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ### Fixed
 
-- Ctrl+C (and SIGTERM or a closed terminal) stops the `setup:` services and runs `teardown:` before dvk exits, also while setup is still going. The same happens when the browser cannot be started.
+- Ctrl+C (and SIGTERM or a closed terminal) stops the `setup:` services and runs `teardown:` before dvk exits, also while setup is still going (a setup command that is running is stopped with everything it started). The same happens when the browser cannot be started.
 - The same narration line twice in a row could make the first build fail: two workers wrote the same temporary files.
 - A scene that failed to record left a timer running, which kept `dvk mcp` alive after its client had gone.
 - `--flag=value` keeps a value that contains `=` (`--url=http://localhost:3000/?tab=1`).

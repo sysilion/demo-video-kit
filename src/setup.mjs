@@ -58,28 +58,31 @@ export async function waitHttp(url, { timeout = 60, proc } = {}) {
  * a stop signal (Ctrl+C) runs it too, also while the steps are still going.
  */
 export async function runSetup(steps, teardown, { cwd, env = {}, log = console.log } = {}) {
-  const procs = [], starting = new AbortController();
+  const procs = [];   // services, and the command that is running right now: each leads its own process group
   const baseEnv = { ...process.env, ...env };
   const close = closeOnExit(async () => {
-    starting.abort();   // a setup command that is still running
-    for (const p of procs.reverse()) {
+    const stopped = [...procs].reverse();
+    for (const p of stopped) {
       try { process.kill(-p.pid, "SIGTERM"); } catch {}
     }
-    await sleep(procs.length ? 300 : 0);
-    for (const p of procs) { try { process.kill(-p.pid, "SIGKILL"); } catch {} }
+    await sleep(stopped.length ? 300 : 0);
+    for (const p of stopped) { try { process.kill(-p.pid, "SIGKILL"); } catch {} }
     for (const st of teardown || []) {
       try { await exec(st); } catch (e) { log(`   ! teardown: ${firstLine(e)}`); }
     }
   });
-  const exec = async (st, signal) => {
+  const exec = async (st) => {
     const stEnv = { ...baseEnv, ...(st.env || {}) };
     const dir = st.cwd || cwd;
     switch (st.kind) {
-      case "run":
+      case "run": {
         if (st.creates && fs.existsSync(st.creates)) { log(`   setup: skip (exists) ${st.run}`); return; }
         log(`   setup: ${st.name || st.run}`);
-        await run("sh", ["-c", st.run], { cwd: dir, env: stEnv, signal });
+        let child;
+        try { await run("sh", ["-c", st.run], { cwd: dir, env: stEnv, detached: true, onSpawn: (p) => procs.push(child = p) }); }
+        finally { procs.splice(procs.indexOf(child), 1); }
         return;
+      }
       case "start": {
         log(`   setup: start ${st.name || st.start}`);
         const out = st.log ? fs.openSync((fs.mkdirSync(path.dirname(st.log), { recursive: true }), st.log), "w") : "ignore";
@@ -107,7 +110,7 @@ export async function runSetup(steps, teardown, { cwd, env = {}, log = console.l
   try {
     for (const st of steps) {
       if (interrupted()) throw new Error("interrupted");
-      await exec(st, starting.signal);
+      await exec(st);
     }
   } catch (e) {
     await close();
