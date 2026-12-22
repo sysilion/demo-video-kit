@@ -95,3 +95,15 @@ test("plan, styles, cache, clicktrack and init", () => {
   assert.ok(fs.statSync(wav).size > 1000);
   assert.match(dvk(["beats", wav]).out, /^\S+ BPM, \d+ beats, \d+ downbeats in 2\.0s \(\w[\w.-]*\)\n/);
 });
+
+test("flags: a value may contain =, and a flag that needs a value says so", () => {
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-cli-"));
+  const r = dvk(["init", "x", "--from=./a=b=c"], { cwd: d });
+  assert.match(r.err, /--from: \.\/a=b=c is neither/);
+  for (const args of [["validate", SB, "--lang"], ["build", SB, "--lang", "--fast"]]) {
+    const m = dvk(args);
+    assert.equal(m.code, 2);
+    assert.equal(m.err, "usage: --lang needs a value (--lang <value> or --lang=<value>)\n");
+  }
+  assert.equal(dvk(["validate", SB, "--word-captions"]).code, 0, "--word-captions works without a value");
+});

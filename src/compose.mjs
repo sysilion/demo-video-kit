@@ -5,7 +5,7 @@ import path from "node:path";
 import { FORMATS } from "./storyboard.mjs";
 import { chunkCue } from "./captions.mjs";
 import { spawnSync } from "node:child_process";
-import { filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
+import { concatFile, filterScriptArgs, mkdirp, probeDuration, run } from "./util.mjs";
 
 // Screencast frames are JPEGs (full-range yuvj420p). TV converts them to the limited range every player expects;
 // without it the files come out tagged yuvj420p / color_range=pc, which some browsers refuse or show washed out.
@@ -309,9 +309,9 @@ export async function renderWordCaptions(browser, cues, size, dir, style = {}, w
   let text = "ffconcat version 1.0\n";
   seq.forEach((s, i) => {
     const d = Math.max(0.001, (seq[i + 1]?.start ?? end) - s.start);
-    text += `file '${s.png}'\nduration ${d.toFixed(4)}\n`;
+    text += `${concatFile(s.png)}\nduration ${d.toFixed(4)}\n`;
   });
-  text += `file '${blank}'\n`;   // the concat demuxer needs the last file repeated to honour its duration
+  text += `${concatFile(blank)}\n`;   // the concat demuxer needs the last file repeated to honour its duration
   const concat = path.join(dir, "words.ffconcat");
   fs.writeFileSync(concat, text);
   return { concat, h: stripH, cues: out, states: seq.length };

@@ -6,7 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { applyPlan, captureTerminal, outDir, printPlan, printTable, serveStatic, startServers } from "../src/build.mjs";
+import { authFilePath } from "../src/gemini.mjs";
+import { remapConcat } from "../src/idle.mjs";
+import { framesToConcat } from "../src/record.mjs";
 import { addShortVariants, readGeminiKey } from "../src/shorten.mjs";
+import { has, mapLimit, sh } from "../src/util.mjs";
 
 const tmp = (p = "dvk-pipe-") => fs.mkdtempSync(path.join(os.tmpdir(), p));
 
@@ -220,4 +224,37 @@ test("serveStatic: stays inside its directory, and survives a malformed URL", as
     assert.equal((await fetch(`${s.url}/%zz`)).status, 400);
     assert.equal(await (await fetch(`${s.url}/`)).text(), "home", "still serving after the bad requests");
   } finally { s.close(); }
+});
+
+test("readGeminiKey: the default file is in the dvk config folder", () => {
+  const d = tmp(), saved = {};
+  for (const k of ["GEMINI_API_KEY", "DVK_AUTH_FILE", "XDG_CONFIG_HOME"]) { saved[k] = process.env[k]; delete process.env[k]; }
+  try {
+    assert.equal(authFilePath(), path.join(os.homedir(), ".config", "dvk", "auth.json"));
+    process.env.XDG_CONFIG_HOME = d;
+    fs.mkdirSync(path.join(d, "dvk"));
+    fs.writeFileSync(path.join(d, "dvk", "auth.json"), JSON.stringify({ google: { key: "g" } }));
+    assert.equal(readGeminiKey(), "g");
+  } finally { for (const [k, v] of Object.entries(saved)) { if (v === undefined) delete process.env[k]; else process.env[k] = v; } }
+});
+
+test("mapLimit: keeps order, never runs more than the limit, starts nothing after a failure", async () => {
+  let now = 0, most = 0;
+  const out = await mapLimit([5, 1, 4, 2, 3], 2, async (x, i) => { most = Math.max(most, ++now); await new Promise((r) => setTimeout(r, x)); now--; return `${i}:${x}`; });
+  assert.deepEqual(out, ["0:5", "1:1", "2:4", "3:2", "4:3"]);
+  assert.equal(most, 2);
+  const seen = [];
+  await assert.rejects(mapLimit([1, 2, 3, 4], 1, async (x) => { seen.push(x); if (x === 2) throw new Error("no"); }), /no/);
+  assert.deepEqual(seen, [1, 2]);
+});
+
+test("ffconcat lists: a quote in the path survives", { skip: !has("ffmpeg") }, async () => {
+  const d = path.join(tmp(), "Bob's demos");
+  fs.mkdirSync(d);
+  const f = path.join(d, "f0.jpg"), list = path.join(d, "l.ffconcat");
+  sh("ffmpeg", ["-y", "-v", "error", "-f", "lavfi", "-i", "color=red:s=64x64", "-frames:v", "1", f]);
+  for (const text of [framesToConcat([{ t: 0, f }], 0, 1), remapConcat([{ t: 0, f }], 1, (t) => t)]) {
+    fs.writeFileSync(list, text);
+    sh("ffmpeg", ["-v", "error", "-f", "concat", "-safe", "0", "-i", list, "-f", "null", "-"]);
+  }
 });

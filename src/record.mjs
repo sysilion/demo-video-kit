@@ -4,7 +4,8 @@ import fs from "node:fs";
 import path from "node:path";
 import { createRequire } from "node:module";
 import { fileURLToPath, pathToFileURL } from "node:url";
-import { firstLine, mkdirp, round3, sleep } from "./util.mjs";
+import { closeOnExit } from "./lifecycle.mjs";
+import { concatFile, firstLine, mkdirp, round3, sleep } from "./util.mjs";
 import { motionVars } from "./motion.mjs";
 const realSleep = sleep;
 
@@ -12,7 +13,12 @@ const HERE = path.dirname(fileURLToPath(import.meta.url));
 const require = createRequire(import.meta.url);
 export async function launchBrowser() {
   const { chromium } = await import("playwright");
-  return chromium.launch({ args: ["--font-render-hinting=none", "--disable-lcd-text", "--hide-scrollbars"] });
+  // Playwright's own signal handlers exit the process at once, which would cut a running teardown short
+  const browser = await chromium.launch({ args: ["--font-render-hinting=none", "--disable-lcd-text", "--hide-scrollbars"],
+    handleSIGINT: false, handleSIGTERM: false, handleSIGHUP: false });
+  const close = closeOnExit(() => (browser.isConnected() ? browser.close() : undefined));
+  browser.once("disconnected", () => { close().catch(() => {}); });
+  return browser;
 }
 
 const THEMES = ["dark", "light", "midnight", "sunset"];
@@ -64,9 +70,9 @@ export function framesToConcat(frames, t0, t1) {
     const end = i < used.length - 1 ? Math.max(used[i + 1].t, t0) : t1;
     const d = Math.max(0, end - start);
     if (d <= 0 && i < used.length - 1) return;
-    lines.push(`file '${fr.f}'`, `duration ${d.toFixed(4)}`);
+    lines.push(concatFile(fr.f), `duration ${d.toFixed(4)}`);
   });
-  lines.push(`file '${used[used.length - 1].f}'`); // concat demuxer quirk: repeat last frame
+  lines.push(concatFile(used[used.length - 1].f)); // concat demuxer quirk: repeat last frame
   return lines.join("\n") + "\n";
 }
 
@@ -296,65 +302,70 @@ export async function recordScene(browser, scene, sb, { cues, audio, dir, scale 
   const set = await setupScene(browser, scene, sb, { resolveUrl, audio, termSteps, offset });
   const { ctx, page } = set;
   scene = set.scene;
-  const texts = [];
-  const state = { mouse: { x: W * 0.62, y: H * 0.7 }, cursorSpeed: scene.cursor?.speed ?? 1 };
-  await sleep(250);
+  const texts = [], boxes = [], events = [];
+  let cap, sampler, sampling = true, t0, t1, actionsEnd;
+  try {
+    const state = { mouse: { x: W * 0.62, y: H * 0.7 }, cursorSpeed: scene.cursor?.speed ?? 1 };
+    await sleep(250);
 
-  // 2) roll camera
-  const frameDir = mkdirp(path.join(dir, "frames"));
-  const cap = await startCapture(page, frameDir, { width: Math.round(W * scale), height: Math.round(H * scale) });
-  for (let i = 0; i < 40 && !cap.frames.length; i++) await sleep(25);
-  if (!cap.frames.length) await page.evaluate(() => { document.body.style.outline = "1px solid transparent"; });
-  const t0 = Date.now() / 1000;
-  const clock = () => Date.now() / 1000 - t0;
-  const badge = scene.badge ?? sb.badge;
-  if (badge) await page.evaluate((b) => window.__dvk.badge(b), badge);
-  if (scene.step && scene.type !== "card") await page.evaluate(([n, t]) => window.__dvk.step(n, t), [scene.step, typeof scene.chapter === "string" ? scene.chapter : ""]);
-  const lt = scene.lowerThird;
-  const lowerThird = lt ? (async () => {
-    await sleep((lt.at ?? 0.6) * 1000);
-    await page.evaluate(([t, s]) => window.__dvk.lowerThird(t, s), [lt.title || lt, lt.subtitle || ""]);
-    await sleep((lt.hold ?? 4.5) * 1000);
-    await page.evaluate(() => window.__dvk.lowerThird(""));
-  })() : Promise.resolve();
+    // 2) roll camera
+    const frameDir = mkdirp(path.join(dir, "frames"));
+    cap = await startCapture(page, frameDir, { width: Math.round(W * scale), height: Math.round(H * scale) });
+    for (let i = 0; i < 40 && !cap.frames.length; i++) await sleep(25);
+    if (!cap.frames.length) await page.evaluate(() => { document.body.style.outline = "1px solid transparent"; });
+    t0 = Date.now() / 1000;
+    const clock = () => Date.now() / 1000 - t0;
+    const badge = scene.badge ?? sb.badge;
+    if (badge) await page.evaluate((b) => window.__dvk.badge(b), badge);
+    if (scene.step && scene.type !== "card") await page.evaluate(([n, t]) => window.__dvk.step(n, t), [scene.step, typeof scene.chapter === "string" ? scene.chapter : ""]);
+    const lt = scene.lowerThird;
+    const lowerThird = lt ? (async () => {
+      await sleep((lt.at ?? 0.6) * 1000);
+      await page.evaluate(([t, s]) => window.__dvk.lowerThird(t, s), [lt.title || lt, lt.subtitle || ""]);
+      await sleep((lt.hold ?? 4.5) * 1000);
+      await page.evaluate(() => window.__dvk.lowerThird(""));
+    })().catch(() => {}) : Promise.resolve();
 
-  // sample on-screen text boxes for the safe-zone check
-  const boxes = [], events = [];
-  let sampling = true;
-  const sampler = (async () => {
-    while (sampling) {
-      const t = clock();
-      const bs = await page.evaluate(() => window.__dvk.boxes()).catch(() => []);
-      for (const b of bs) boxes.push({ ...b, t: round3(t), scene: scene.id });
-      await sleep(400);
+    // sample on-screen text boxes for the safe-zone check
+    sampler = (async () => {
+      while (sampling) {
+        const t = clock();
+        const bs = await page.evaluate(() => window.__dvk.boxes()).catch(() => []);
+        for (const b of bs) boxes.push({ ...b, t: round3(t), scene: scene.id });
+        await sleep(400);
+      }
+    })();
+    let action;
+    if (scene.type === "browser") {
+      action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t), log: (e) => events.push(e) });
+    } else {
+      action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
     }
-  })();
-  let action;
-  if (scene.type === "browser") {
-    action = runActions(page, scene, { cues, clock, state, warn, miss: warn, url: resolveUrl, snap: (t) => texts.push(t), log: (e) => events.push(e) });
-  } else {
-    action = page.evaluate(([s, c, o]) => window.__play(s, c, o), [scene, cues, { steps: termSteps, pauseScale: scene.pauseScale ?? 1 }]);
+    // keyword pop-ups and reaction stickers, timed to narration cues
+    const pops = Promise.all((scene.pops || []).map(async (p) => {
+      const at = popTime(p, cues);
+      await sleep(Math.max(0, at - clock()) * 1000);
+      await page.evaluate(([p, st]) => window.__dvk.pop(p, st), [p, scene.popStyle || {}]).catch(() => {});
+    }));
+    const fixed = scene.duration;
+    await Promise.all([action, pops, sleep((fixed ?? 0) * 1000)]);
+    actionsEnd = clock();
+    const hold = scene.hold ?? sb.timing.hold;
+    const want = fixed != null ? Math.max(fixed, audio) : Math.max(audio + hold, actionsEnd + Math.min(hold, 0.3), scene.min ?? 2);
+    const rest = want - clock();
+    if (rest > 0) await sleep(rest * 1000);
+    await lowerThird;
+    texts.push(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
+    sampling = false;
+    await sampler;
+    t1 = Date.now() / 1000;
+    await cap.stop();
+  } finally {   // a failed scene must not leave its sampler running: studio and the MCP server go on
+    sampling = false;
+    await sampler;
+    await cap?.stop().catch(() => {});
+    await ctx.close().catch(() => {});
   }
-  // keyword pop-ups and reaction stickers, timed to narration cues
-  const pops = Promise.all((scene.pops || []).map(async (p) => {
-    const at = popTime(p, cues);
-    await sleep(Math.max(0, at - clock()) * 1000);
-    await page.evaluate(([p, st]) => window.__dvk.pop(p, st), [p, scene.popStyle || {}]).catch(() => {});
-  }));
-  const fixed = scene.duration;
-  await Promise.all([action, pops, sleep((fixed ?? 0) * 1000)]);
-  const actionsEnd = clock();
-  const hold = scene.hold ?? sb.timing.hold;
-  const want = fixed != null ? Math.max(fixed, audio) : Math.max(audio + hold, actionsEnd + Math.min(hold, 0.3), scene.min ?? 2);
-  const rest = want - clock();
-  if (rest > 0) await sleep(rest * 1000);
-  await lowerThird.catch(() => {});
-  texts.push(await page.evaluate(() => window.__dvk.text()).catch(() => ""));
-  sampling = false;
-  await sampler;
-  const t1 = Date.now() / 1000;
-  await cap.stop();
-  await ctx.close();
   const concat = path.join(dir, "frames.ffconcat");
   fs.writeFileSync(concat, framesToConcat(cap.frames, t0, t1));
   return { concat, actionsEnd: round3(actionsEnd), duration: round3(t1 - t0), frames: cap.frames.length, text: texts.join("\n---\n"), boxes: dedupeBoxes(boxes),

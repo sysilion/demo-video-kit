@@ -138,3 +138,15 @@ test("build: second run reuses every scene; editing one scene re-records only th
   assert.equal(r5.cache.enabled, false);
   fs.rmSync(d, { recursive: true, force: true });
 });
+
+test("a variable used in a command is part of the cache keys", () => {
+  const saved = process.env.DVK_TEST_SET;
+  const sb = { baseDir: os.tmpdir(), cache: { browser: true }, setup: [{ kind: "run", run: 'seed "${DVK_TEST_SET}"' }] };
+  try {
+    process.env.DVK_TEST_SET = "one";
+    const one = appFingerprint(sb).value;
+    assert.equal(appFingerprint(sb).value, one);
+    process.env.DVK_TEST_SET = "two";
+    assert.notEqual(appFingerprint(sb).value, one);
+  } finally { if (saved === undefined) delete process.env.DVK_TEST_SET; else process.env.DVK_TEST_SET = saved; }
+});

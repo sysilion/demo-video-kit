@@ -75,10 +75,10 @@ export function preflightDesktop(scenes, { support = desktopSupport(), run = sh 
  * dvk check --dry-run (and the first step of dvk build): run all browser actions fast.
  * With `cache`, a dry run that already passed with identical inputs (scenes, app fingerprint, dvk) is skipped.
  * @param {object} sb normalized storyboard
- * @param {{log?: Function, scenes?: object[], cache?: boolean}} [opts]
+ * @param {{log?: Function, scenes?: object[], cache?: boolean, deps?: {launchBrowser?: Function}}} [opts] deps: injected by tests
  * @returns {Promise<{ok: boolean, problems: {scene: string, kind: string, message: string, step?: number, verb?: string, selector?: string}[], skipped?: boolean}>}
  */
-export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false } = {}) {
+export async function preflight(sb, { log = console.log, scenes = sb.scenes, cache = false, deps = {} } = {}) {
   const browserScenes = scenes.filter((s) => s.type === "browser");
   const deskProblems = preflightDesktop(scenes);
   for (const p of deskProblems) log(`  ✗ ${p.scene}: ${p.kind}: ${p.message}`);
@@ -91,9 +91,10 @@ export async function preflight(sb, { log = console.log, scenes = sb.scenes, cac
   const t0 = Date.now();
   log(`preflight: ${browserScenes.length} browser scene(s), dry run`);
   const srv = await startServers(sb, log);
-  const browser = await launchBrowser();
+  let browser;
   const problems = [...deskProblems];
   try {
+    browser = await (deps.launchBrowser || launchBrowser)();
     for (const s of browserScenes) {
       const p = await preflightScene(browser, s, sb, { resolveUrl: srv.resolveUrl, timeout: (sb.check.preflightTimeout ?? 8) * 1000,
         ignoreConsole: sb.check.ignoreConsole || [], ignoreRequests: sb.check.ignoreRequests || [] });
@@ -101,7 +102,7 @@ export async function preflight(sb, { log = console.log, scenes = sb.scenes, cac
       log(`   ${p.length ? "✗" : "✓"} ${s.id}`);
     }
   } finally {
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
     await srv.close();
   }
   for (const p of problems) {

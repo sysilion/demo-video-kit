@@ -6,7 +6,7 @@
 
 | 도구 | 필요 여부 | 용도 |
 |---|---|---|
-| Node.js 20 이상 | 필수 | dvk 실행 |
+| Node.js 22 이상 | 필수 | dvk 실행 |
 | ffmpeg | 필수 | 인코딩, 합성, 음량 조정 |
 | uv | 권장 | 무료 음성 합성 `edge-tts`를 `uvx`로 자동 실행 |
 | tesseract, tesseract-lang | 선택 | 완성된 영상 프레임을 OCR로 검사 (한국어는 tesseract-lang 필요) |

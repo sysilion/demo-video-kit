@@ -1,6 +1,6 @@
 # Writing a storyboard
 
-A storyboard is one YAML file: settings for the whole video at the top, then the scenes in order under `scenes:`. Paths are relative to the file, and `${VAR}` is expanded from the environment.
+A storyboard is one YAML file: settings for the whole video at the top, then the scenes in order under `scenes:`. Paths are relative to the file, and `${VAR}` is filled in from the environment. In a command (`run:`, `start:`, terminal `cmd`) the shell expands it, so put it in double quotes there.
 
 This page covers what you use most. Every field is in the [storyboard reference](https://github.com/sysilion/demo-video-kit/blob/main/docs/storyboard.md).
 

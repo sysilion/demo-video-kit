@@ -8,7 +8,7 @@ import path from "node:path";
 import YAML from "yaml";
 import { GEMINI_MODEL, geminiAnswer, geminiRequest, readGeminiKey } from "./gemini.mjs";
 import { VARIANTS } from "./planner.mjs";
-import { expandEnv } from "./storyboard.mjs";
+import { parseStoryboard } from "./storyboard.mjs";
 import { isObj } from "./styles.mjs";
 import { cachePath, hash, mkdirp } from "./util.mjs";
 
@@ -249,8 +249,7 @@ export async function translateFile(file, { to, glossary, write = true, log = co
 /** `translate: {auto: true}`: the raw storyboard with the missing texts of `to` filled in (nothing is written). */
 export async function autoTranslate(file, { to, log = () => {}, ...opts } = {}) {
   const abs = path.resolve(file);
-  const text = expandEnv(fs.readFileSync(abs, "utf8"));
-  const raw = abs.endsWith(".json") ? JSON.parse(text) : YAML.parse(text);
+  const raw = parseStoryboard(fs.readFileSync(abs, "utf8"), { json: abs.endsWith(".json") });
   const cfg = translateConfig(raw);
   const from = raw.lang || raw.languages?.[0] || "en";
   const want = (to || raw.languages || []).filter((l) => l !== from);

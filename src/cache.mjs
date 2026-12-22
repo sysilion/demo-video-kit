@@ -16,7 +16,7 @@ import crypto from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { cachePath, readJson, sh } from "./util.mjs";
+import { cachePath, readJson, sh, expandEnv } from "./util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const SKIP = new Set(["node_modules", ".git", "out", ".dvk-cache", ".DS_Store"]);
@@ -73,7 +73,9 @@ export function appFingerprint(sb, { run = sh } = {}) {
     } else parts.push("path", String(f), fingerprintPath(path.resolve(sb.baseDir, String(f))));
   }
   if (sb.serve) parts.push("serve", fingerprintPath(sb.serve));
-  parts.push("setup", sb.setup || [], sb.teardown || [], sb.server || null, sb.env || {}, sb.baseUrl || null, sb.cookies || []);
+  // commands still hold ${VAR} for the shell: what counts is the value
+  const filled = (v) => expandEnv(JSON.stringify(v));
+  parts.push("setup", filled([sb.setup || [], sb.teardown || [], sb.server || null]), sb.env || {}, sb.baseUrl || null, sb.cookies || []);
   const value = digest(...parts);
   if (cfg.browser === false) return { ok: false, value, why: "cache.browser is off" };
   if (cfg.browser === true || cfg.fingerprint.length) return { ok: true, value };

@@ -77,7 +77,7 @@ For `shorts`, browser pages render at a phone-like 1080-wide viewport, so check 
 - `dvk plan --duration 30` shows variant choices, rate, trims, dropped scenes and the fitted total. It does not render anything.
 - Planner order: short variants (low priority first), then trimming holds and pauses, then faster speech (≤ +15%), then dropping optional scenes. When a cut runs short, it uses long variants, then a calmer read, then extra hold.
 - After recording, the build re-plans once if the real length runs over. The final length must be within ±5%; `report.json.length` says whether it was and why not.
-- `--auto-variants simple` derives short lines deterministically. `--auto-variants llm` uses the Gemini free tier (key from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`) and falls back to simple on error.
+- `--auto-variants simple` derives short lines deterministically. `--auto-variants llm` uses the Gemini free tier (key from `GEMINI_API_KEY` or `google.key` in the file `DVK_AUTH_FILE` points to, by default `~/.config/dvk/auth.json`) and falls back to simple on error.
 - Several cuts in one run: `dvk build --variants 15,30,60`.
 
 ## A style from a reference

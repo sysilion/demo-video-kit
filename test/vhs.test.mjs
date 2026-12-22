@@ -36,3 +36,10 @@ test("q picks a free quote character", () => {
   assert.equal(q(`it's "x"`), "`it's \"x\"`");
   assert.throws(() => q("`'\""));
 });
+
+test("buildTape: a live shell gets the command as written, a replay the filled-in one", () => {
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-vhs-"));
+  const steps = [{ cmd: "echo a; b", cmdRaw: "echo ${X}", lines: [] }];
+  assert.match(buildTape({}, steps, { out: "o.mp4", dataDir, live: true }).tape, /^Type .echo \$\{X\}.$/m);
+  assert.match(buildTape({}, steps, { out: "o.mp4", dataDir }).tape, /^Type .echo a; b.$/m);
+});

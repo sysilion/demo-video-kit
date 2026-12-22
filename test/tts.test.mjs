@@ -47,3 +47,52 @@ test("synthAll: storyboard fallback first, then DVK_TTS_FALLBACK; DVK_TTS overri
     await assert.rejects(synthAll(["One."], { ...voice, fallback: null }, dir, { env: {} }), /service unreachable/);
   } finally { delete backends.broken; delete backends.alsobroken; }
 });
+
+test("synthAll: the same line several times at once is synthesized once", { skip: !has("ffmpeg") }, async () => {
+  const dir = tmp();
+  let calls = 0;
+  backends.counting = (o) => { calls++; return backends.mock(o); };
+  try {
+    const voice = { backend: "counting", voice: "x", rate: 1, fallback: null };
+    const [a, b] = await Promise.all([synthAll(["Done.", "Done.", "Next.", "Done."], voice, dir, { env: {} }), synthAll(["Done."], voice, dir, { env: {} })]);
+    assert.equal(calls, 2);
+    assert.equal(new Set([a.results[0].wav, a.results[1].wav, a.results[3].wav, b.results[0].wav]).size, 1);
+    assert.ok(a.results.every((r) => r.duration > 0.5));
+    assert.deepEqual(fs.readdirSync(dir).filter((f) => /\.(tmp|part)/.test(f)), []);
+  } finally { delete backends.counting; }
+});
+
+// Stand-ins on PATH that record how they were called.
+const withBin = async (name, script, fn) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "dvk bin $(x) \"q\" "));
+  fs.writeFileSync(path.join(dir, name), `#!/bin/sh\n${script}\n`, { mode: 0o755 });
+  const saved = process.env.PATH;
+  process.env.PATH = `${dir}:${saved}`;
+  try { return await fn(dir); } finally { process.env.PATH = saved; }
+};
+
+test("say: a line that starts with a dash is text, not an option", async () => {
+  await withBin("say", 'while [ $# -gt 0 ]; do case "$1" in -v|-r) shift;; -o) out="$2"; shift;; -f) in="$2"; shift;; *) echo "bad option $1" >&2; exit 1;; esac; shift; done; cat "$in" > "$out"', async (dir) => {
+    const out = await backends.say({ text: "--watch does it", tmp: path.join(dir, "k.tmp"), voice: { voice: "V", rate: 1 } });
+    assert.equal(fs.readFileSync(out, "utf8"), "--watch does it");
+  });
+});
+
+test("piper: paths with quotes and $( ) are passed as they are, the text on stdin", async () => {
+  await withBin("piper", 'printf "%s|" "$2" > "$4"; cat >> "$4"', async (dir) => {
+    const model = path.join(dir, "m$(x)\".onnx");
+    const out = await backends.piper({ text: "Hello.", tmp: path.join(dir, "k.tmp"), voice: { model } });
+    assert.equal(fs.readFileSync(out, "utf8"), `${model}|Hello.`);
+  });
+});
+
+test("command voice: a new value of a variable in the command is a new recording", { skip: !has("ffmpeg") }, async () => {
+  const dir = tmp(), voice = { backend: "command", voice: "x", command: 'ffmpeg -v error -f lavfi -i sine=d="${DVK_TEST_SECS}" {out}' };
+  try {
+    process.env.DVK_TEST_SECS = "1";
+    const a = await synth("Hi.", voice, dir);
+    process.env.DVK_TEST_SECS = "2";
+    const b = await synth("Hi.", voice, dir);
+    assert.ok(a.duration < 1.2 && b.duration > 1.8, `${a.duration} ${b.duration}`);
+  } finally { delete process.env.DVK_TEST_SECS; }
+});

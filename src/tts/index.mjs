@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { has, hash, mkdirp, probeDuration, readJson, run, sh } from "../util.mjs";
+import { expandEnv, has, hash, mapLimit, mkdirp, probeDuration, readJson, run, sh } from "../util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -83,7 +83,9 @@ export const backends = {
     const aiff = tmp + ".aiff";
     let wpm = 180;
     if (typeof voice.rate === "number") wpm = Math.round(180 * voice.rate);
-    await run("say", ["-v", voice.voice, "-r", String(wpm), "-o", aiff, text]);
+    const txt = tmp + ".txt";
+    fs.writeFileSync(txt, text);   // from a file: a line that starts with a dash is not an option
+    await run("say", ["-v", voice.voice, "-r", String(wpm), "-o", aiff, "-f", txt]);
     return aiff;
   },
   // Piper (https://github.com/rhasspy/piper): local, offline, fast. voice.model = path to .onnx
@@ -94,7 +96,9 @@ export const backends = {
     const wav = tmp + ".raw.wav";
     const txt = tmp + ".txt";
     fs.writeFileSync(txt, text);
-    await run("sh", ["-c", `"${bin}" --model "${voice.model}" --output_file "${wav}" < "${txt}"`]);
+    const input = fs.openSync(txt, "r");
+    try { await run(bin, ["--model", voice.model, "--output_file", wav], { stdio: [input, "pipe", "pipe"] }); }
+    finally { fs.closeSync(input); }
     return wav;
   },
   // Placeholder for CI and offline runs: silence of a plausible length, so timing, captions and
@@ -124,37 +128,56 @@ export function mockDuration(text, rate = 1) {
   return Math.max(0.6, (chars * 0.07 + pauses * 0.18) / (typeof rate === "number" && rate > 0 ? rate : 1));
 }
 
+// The command still holds ${VAR} for the shell to expand: a new value is a new voice.
+const lineHash = (text, voice) => hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command && expandEnv(voice.command), text);
+
 // Synthesize one line, cached by (backend, voice, rate, pitch, text). Returns the trimmed wav,
 // its duration and, when the backend reports them (edge), word boundaries relative to the
 // trimmed wav: [{text, start, end}]. Other backends return words: null (timing is estimated).
+// The same line asked for twice at once is synthesized once; the temporary files have names of
+// their own, so another dvk process working on the same line does not get in the way either.
+const inFlight = new Map();
+let tmpId = 0;
 export async function synth(text, voice, cacheDir) {
   const be = backends[voice.backend];
   if (!be) throw new Error(`unknown TTS backend "${voice.backend}" (use ${Object.keys(backends)})`);
   mkdirp(cacheDir);
-  const key = hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text);
+  const key = lineHash(text, voice);
   const wav = path.join(cacheDir, `${key}.wav`);
   const wordsFile = path.join(cacheDir, `${key}.words.json`);
-  if (!fs.existsSync(wav) || !fs.existsSync(wordsFile)) {
-    const tmp = path.join(cacheDir, `${key}.tmp`);
+  if (!inFlight.has(wav)) {
+    if (fs.existsSync(wav) && fs.existsSync(wordsFile)) return { wav, duration: probeDuration(wav), words: readJson(wordsFile) };
+    inFlight.set(wav, synthTo({ wav, wordsFile }, { be, text, voice, cacheDir, key }).finally(() => inFlight.delete(wav)));
+  }
+  await inFlight.get(wav);
+  return { wav, duration: probeDuration(wav), words: readJson(wordsFile) };
+}
+
+async function synthTo({ wav, wordsFile }, { be, text, voice, cacheDir, key }) {
+  const name = `${key}.tmp-${process.pid}-${++tmpId}`, tmp = path.join(cacheDir, name), part = `${tmp}.part.wav`;
+  try {
     const res = await be({ text, tmp, voice });
     const src = typeof res === "string" ? res : res.file;
     let words = typeof res === "string" ? null : res.words;
     // `raw` output (the mock's silence) must not go through the silence trim
-    if (res.raw) await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-ar", "48000", "-ac", "1", wav + ".part.wav"]);
-    else await toWav(src, wav + ".part.wav");
+    if (res.raw) await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-ar", "48000", "-ac", "1", part]);
+    else await toWav(src, part);
     if (words?.length) {
       // the wav loses its leading silence; shift the boundaries by what was cut
       const head = tmp + ".head.wav";
       await run("ffmpeg", ["-y", "-v", "error", "-i", src, "-af", TRIM_START, "-ar", "48000", "-ac", "1", head]);
       const cut = Math.max(0, probeDuration(src) - probeDuration(head));
-      const dur = probeDuration(wav + ".part.wav");
+      const dur = probeDuration(part);
       words = shiftWords(words, cut, dur);
     }
-    fs.renameSync(wav + ".part.wav", wav);
-    fs.writeFileSync(wordsFile, JSON.stringify(words?.length ? words : null));
-    for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${key}.tmp`)) fs.rmSync(path.join(cacheDir, f), { force: true });
+    fs.writeFileSync(`${tmp}.words.json`, JSON.stringify(words?.length ? words : null));
+    fs.renameSync(part, wav);
+    fs.renameSync(`${tmp}.words.json`, wordsFile);
+  } finally {
+    // ours, and what a killed run left behind for this line
+    const stale = (f) => f.startsWith(`${key}.tmp`) && Date.now() - (fs.statSync(path.join(cacheDir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > 3600e3;
+    for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${name}.`) || stale(f)) fs.rmSync(path.join(cacheDir, f), { force: true });
   }
-  return { wav, duration: probeDuration(wav), words: readJson(wordsFile) };
 }
 
 export function shiftWords(words, cut, dur) {
@@ -164,7 +187,7 @@ export function shiftWords(words, cut, dur) {
 
 // Length of a line if it has been synthesized before (no network, no synthesis): for live previews.
 export function cachedDuration(text, voice, cacheDir) {
-  const wav = path.join(cacheDir, `${hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text)}.wav`);
+  const wav = path.join(cacheDir, `${lineHash(text, voice)}.wav`);
   try { return fs.existsSync(wav) ? probeDuration(wav) : null; } catch { return null; }
 }
 
@@ -173,13 +196,7 @@ export function cachedDuration(text, voice, cacheDir) {
 //   DVK_TTS=<backend>            use this backend instead of the storyboard's (DVK_TTS=mock for offline runs)
 //   DVK_TTS_FALLBACK=<backend>   one more fallback after the storyboard's own (DVK_TTS_FALLBACK=mock in CI)
 export async function synthAll(lines, voice, cacheDir, { onFallback, concurrency = 4, env = process.env } = {}) {
-  const go = async (v) => {
-    const res = new Array(lines.length);
-    let i = 0;
-    const worker = async () => { while (i < lines.length) { const k = i++; res[k] = await synth(lines[k], v, cacheDir); } };
-    await Promise.all(Array.from({ length: Math.min(concurrency, lines.length) }, worker));
-    return res;
-  };
+  const go = (v) => mapLimit(lines, concurrency, (line) => synth(line, v, cacheDir));
   const first = env.DVK_TTS && backends[env.DVK_TTS] ? { ...voice, backend: env.DVK_TTS } : voice;
   const chain = [...new Set([voice.fallback, env.DVK_TTS_FALLBACK].filter((b) => b && b !== first.backend))];
   let v = first;

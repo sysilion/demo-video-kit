@@ -232,7 +232,10 @@ async function beforeAfter(diff, info, dir, { deps, log }) {
   const rel = info.staticDir === "." ? "" : info.staticDir;
   const baseDir = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-pr-base-"));
   try {
-    try { sh("sh", ["-c", `git -C "${diff.root}" archive ${diff.from} ${rel ? `"${rel}"` : "."} | tar -x -C "${baseDir}"`]); }
+    try {
+      sh("git", ["-C", diff.root, "archive", "--format=tar", "-o", path.join(baseDir, ".base.tar"), diff.from, "--", rel || "."]);
+      sh("tar", ["-xf", ".base.tar"], { cwd: baseDir });
+    }
     catch { return null; }   // the page did not exist before: nothing to compare
     const htmlChanged = changed.find((f) => /\.html?$/i.test(f.path));
     const page = htmlChanged ? path.relative(rel || ".", htmlChanged.path) : "index.html";

@@ -145,7 +145,7 @@ function sheetHtml({ sb, rows, mocks, total, problems, page, pages }) {
   </body></html>`;
 }
 
-export async function review(sb, { scenes = sb.scenes, dir, log = console.log, startServers, captureTerminal, perPage = 6 } = {}) {
+export async function review(sb, { scenes = sb.scenes, dir, log = console.log, startServers, captureTerminal, perPage = 6, deps = {} } = {}) {
   // a desktop scene cannot be staged: the sheet shows a placeholder card for it
   scenes = scenes.map((s) => (s.type === "desktop" ? { ...s, type: "card", title: s.title || s.app, subtitle: "desktop recording", actions: undefined } : s));
   mkdirp(dir);
@@ -153,10 +153,11 @@ export async function review(sb, { scenes = sb.scenes, dir, log = console.log, s
   log(`review: ${scenes.length} scene(s) → ${dir}`);
   const est = await estimateTimeline(sb, scenes);
   const srv = await startServers(sb, log);
-  const browser = await launchBrowser();
+  let browser;
   const problems = [];
   const rows = [];
   try {
+    browser = await (deps.launchBrowser || launchBrowser)();
     for (const [i, s] of scenes.entries()) {
       const termSteps = s.type === "terminal" ? captureTerminal(s, sb) : undefined;
       const shots = await stillsFor(browser, s, sb, { resolveUrl: srv.resolveUrl, termSteps, dir, problems });
@@ -191,7 +192,7 @@ export async function review(sb, { scenes = sb.scenes, dir, log = console.log, s
     log(`review sheet${sheets.length > 1 ? "s" : ""}:\n${sheets.map((s) => "  " + s).join("\n")}`);
     return { sheets, problems, estimate: est };
   } finally {
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
     await srv.close();
   }
 }

@@ -74,8 +74,9 @@ export function buildTape(scene, steps, { out, dataDir, width = 1920, height = 1
     const cue = st.cue != null ? cueStarts[st.cue] : null;
     if (cue != null && cue > t) { L.push(`Sleep ${Math.round((cue - t) * 1000)}ms`); t = cue; }
     if (st.cmd) {
-      L.push(`Type ${q(st.cmd)}`, "Sleep 350ms", "Enter");
-      t += st.cmd.length * typing / 1000 + 0.35;
+      const typed = (live && st.cmdRaw) || st.cmd;   // a live shell runs what is typed: it expands ${VAR} itself
+      L.push(`Type ${q(typed)}`, "Sleep 350ms", "Enter");
+      t += typed.length * typing / 1000 + 0.35;
     }
     const n = (st.lines || []).length;
     const wait = (live ? (st.wait ?? 1.5) : n * 0.035 + 0.2) + (st.pause ?? 600) / 1000;

@@ -1,5 +1,6 @@
 // The pipeline: narration first, then record each scene to fit it, then assemble.
 import fs from "node:fs";
+import os from "node:os";
 import path from "node:path";
 import { alignCuts, analyzeBeats, beatGrid, nearest, snapToBeat } from "./beats.mjs";
 import { appFingerprint, cacheConfig, codeFingerprint, digest, fingerprintPath, SceneCache, sceneCacheable, sceneKey } from "./cache.mjs";
@@ -20,7 +21,7 @@ import { ensureSfx, sfxEvents } from "./sfx.mjs";
 import { canvasColor } from "./styles.mjs";
 import { captureTerminal } from "./terminal.mjs";
 import { chapters as makeChapters, placeCues, round, timeline } from "./timing.mjs";
-import { cachePath, firstLine, firstMp4, fmtClock, mkdirp, probeDuration, readJson } from "./util.mjs";
+import { cachePath, firstLine, firstMp4, fmtClock, mapLimit, mkdirp, probeDuration, readJson } from "./util.mjs";
 import { runCheck } from "./verify.mjs";
 import { hasVhs, renderVhs } from "./vhs.mjs";
 import { prepareRecorded } from "./voice.mjs";
@@ -44,6 +45,9 @@ export function resolveDesktop(sb, scenes, log = () => {}, support = desktopSupp
     return fb ? [fb] : [];
   });
 }
+
+// Scene encodes that run side by side: x264 is multi-threaded itself, so half the cores is plenty.
+const ENCODERS = Math.max(2, Math.floor(os.availableParallelism() / 2));
 
 // Step numbers for styles that want them (tutorial): every scene except intro/outro cards.
 function numberSteps(scenes) {
@@ -178,10 +182,11 @@ function timelineAudio({ sb, scenes, narr, starts, lines, total }) {
  * @param {"simple"|"llm"|"off"} [opts.autoVariants] generate short narration variants for length fitting
  * @param {boolean} [opts.cache] reuse unchanged scenes from the render cache (default true)
  * @param {{support?: object, deps?: object}} [opts.desktop] injected by tests: desktop support and recorder stand-ins
+ * @param {{launchBrowser?: Function}} [opts.deps] injected by tests
  * @param {(line: string) => void} [opts.log]
  * @returns {Promise<object>} the report written to report.json. A failed check or QA throws an Error carrying `.report`.
  */
-export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {} } = {}) {
+export async function build(sb, { preview = null, fast = false, check = true, qa = true, log = console.log, only, target, fitted = false, autoVariants, cache = true, desktop = {}, deps = {} } = {}) {
   const t00 = Date.now();
   let scenes = preview ? sb.scenes.filter((s) => preview.includes(s.id)) : only ? sb.scenes.filter((s) => only.includes(s.id)) : sb.scenes;
   if (!scenes.length) throw new Error(`no scene matches ${preview || only} (have: ${sb.scenes.map((s) => s.id).join(", ")})`);
@@ -222,8 +227,9 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
   const xOf = (s) => (s.transition.type === "none" ? 1 / sb.video.fps : s.transition.duration);
   const slackOf = (r) => Math.max(0, r.duration - Math.max(r.audio ?? 0, r.actionsEnd ?? 0) - 0.15);
   const srv = await startServers(sb, log);
-  const browser = await launchBrowser();
+  let browser;
   try {
+    browser = await (deps.launchBrowser || launchBrowser)();
     let plan_ = null, sbp = sb, run_ = null, corr = {};
     for (let pass = 1; pass <= (target ? 2 : 1); pass++) {
       let use = scenes;
@@ -336,7 +342,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     if (upToDate) return upToDate;
 
     log("4/6 assemble");
-    const segs = await Promise.all(scenes.map(async (s) => {
+    const segs = await mapLimit(scenes, ENCODERS, async (s) => {
       const seg = path.join(work, `seg-${s.id}.mp4`);
       const r = recs[s.id];
       const pad = pads[s.id];
@@ -363,7 +369,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
         cstats.misses++; cstats.recorded.push(s.id);
       } else if (useCache) cstats.uncacheable.push(s.id);
       return { id: s.id, file: seg, duration: round(r.duration + pad) };
-    }));
+    });
     const tl = timeline(segs.map((s) => s.duration), wantX);
     const trs = tl.transitions.map((x, i) => ({ type: isPreview ? "none" : scenes[i].transition.type, duration: Math.max(x, 1 / fps) }));
     const master = path.join(work, "master.mp4");
@@ -553,7 +559,7 @@ export async function build(sb, { preview = null, fast = false, check = true, qa
     }
     return report;
   } finally {
-    await browser.close().catch(() => {});
+    await browser?.close().catch(() => {});
     await srv.close();
   }
 }

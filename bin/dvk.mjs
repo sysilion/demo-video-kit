@@ -13,7 +13,8 @@ import { clean } from "../src/clean.mjs";
 import { captureHelper, desktopSupport } from "../src/desktop.mjs";
 import { initFrom } from "../src/draft.mjs";
 import { fitForReview, withShortVariants } from "../src/fit.mjs";
-import { readGeminiKey } from "../src/gemini.mjs";
+import { interrupted } from "../src/lifecycle.mjs";
+import { authFilePath, readGeminiKey } from "../src/gemini.mjs";
 import { serve as serveMcp } from "../src/mcp.mjs";
 import { parseLength } from "../src/planner.mjs";
 import { prDemo } from "../src/pr.mjs";
@@ -100,14 +101,21 @@ storyboard defaults to ./storyboard.yaml`;
 // flags that take a value (--flag value or --flag=value); every other flag is a boolean
 const VALUE_FLAGS = new Set(["lang", "only", "out", "style", "styles", "duration", "variants", "auto-variants", "length", "word-captions", "from", "llm", "url", "pages",
   "base", "head", "repo", "comment", "assets-url", "to", "glossary", "name", "privacy", "cuts", "port", "music", "bpm", "seconds"]);
+// … and the ones among them that also work without: --llm (gemini), --word-captions (highlight)
+const BARE_VALUE_FLAGS = new Set(["llm", "word-captions"]);
 const argv = process.argv.slice(2);
 const flags = {}, pos = [];
 for (let i = 0; i < argv.length; i++) {
   const a = argv[i];
   if (a.startsWith("--")) {
-    const [k, v] = a.slice(2).split("=");
-    if (v !== undefined) flags[k] = v;
-    else if (VALUE_FLAGS.has(k)) flags[k] = argv[++i];
+    const eq = a.indexOf("="), k = a.slice(2, eq < 0 ? undefined : eq);   // the value may contain "=" itself
+    if (eq >= 0) flags[k] = a.slice(eq + 1);
+    else if (VALUE_FLAGS.has(k)) {
+      const next = argv[i + 1];
+      if (next !== undefined && !next.startsWith("--")) flags[k] = argv[++i];
+      else if (BARE_VALUE_FLAGS.has(k)) flags[k] = true;
+      else { console.error(`usage: --${k} needs a value (--${k} <value> or --${k}=<value>)`); process.exit(2); }
+    }
     // flags that may or may not take a value: --transcript [words.json], --zoom [1.8]
     else if (k === "transcript" && /\.(json)$/i.test(argv[i + 1] || "")) flags[k] = argv[++i];
     else if (k === "zoom" && /^\d+(\.\d+)?$/.test(argv[i + 1] || "")) flags[k] = parseFloat(argv[++i]);
@@ -387,7 +395,7 @@ async function main() {
       for (const [t, hint, req] of tools) console.log(`${has(t) ? "✓" : req ? "✗" : "-"} ${t.padEnd(10)} ${has(t) || hint}`);
       const asr = findAsr();
       console.log(`${asr ? "✓" : "-"} whisper    ${asr ? (asr.kind === "whisper.cpp" ? `${asr.cmd} (${asr.model})` : `faster-whisper via ${asr.py.join(" ")}`) : "optional (voice: recorded, dvk clean): brew install whisper-cpp + a ggml model, or pip install faster-whisper"}`);
-      console.log(`${readGeminiKey() ? "✓" : "-"} gemini     ${readGeminiKey() ? "key found (translate, --llm, --auto-variants llm)" : "optional: GEMINI_API_KEY or google.key in the auth file (dvk translate, --llm gemini)"}`);
+      console.log(`${readGeminiKey() ? "✓" : "-"} gemini     ${readGeminiKey() ? "key found (translate, --llm, --auto-variants llm)" : `optional: GEMINI_API_KEY or google.key in ${authFilePath()} (dvk translate, --llm gemini)`}`);
       const ds = desktopSupport();
       console.log(`${ds.ok ? "✓" : "-"} desktop    ${ds.ok ? `macOS window recording (${captureHelper() ? "ScreenCaptureKit helper" : "screencapture; swiftc would enable the ScreenCaptureKit helper"}); needs Screen Recording + Accessibility for this terminal` : ds.why}`);
       // No postinstall downloads the browser: `dvk doctor --fix` (or `npx playwright install chromium`) does.
@@ -414,6 +422,7 @@ async function main() {
 }
 
 main().catch((e) => {
+  if (interrupted()) return;   // stopped by a signal: its handler finishes the teardown and exits
   // errors the user can act on carry a label and print as one line; anything else is a bug and prints its stack
   console.error(e.label ? `${e.label}: ${e.message}` : e.stack || e.message);
   process.exit(1);
