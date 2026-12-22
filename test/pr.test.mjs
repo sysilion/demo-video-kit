@@ -16,7 +16,7 @@ const PAGE = (extra = "") => `<!doctype html><html><head><title>Acme</title></he
 
 // A small repo with a base commit on main and a feature branch on top of it.
 function fixture() {
-  const d = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-pr-"));
+  const d = fs.mkdtempSync(path.join(os.tmpdir(), "dvk-pr \"$(x)\" "));   // the path is data, never shell code
   const g = (...a) => { const r = spawnSync("git", ["-C", d, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", ...a], { encoding: "utf8" }); assert.equal(r.status, 0, r.stderr); return r.stdout; };
   const w = (f, t) => { fs.mkdirSync(path.dirname(path.join(d, f)), { recursive: true }); fs.writeFileSync(path.join(d, f), t); };
   g("init", "-q", "-b", "main");

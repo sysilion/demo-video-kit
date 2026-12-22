@@ -7,7 +7,7 @@
 // deliberate pauses and the closing hold are kept at real time.
 // Desktop recordings are a video file: there the low-motion spans come from ffmpeg's freezedetect.
 import { spawn } from "node:child_process";
-import { round3, run } from "./util.mjs";
+import { concatFile, round3, run } from "./util.mjs";
 
 export const IDLE_DEFAULTS = { mode: "speed", speed: 6, min: 1.2, edge: 0.2, badge: true };
 
@@ -116,9 +116,9 @@ export function remapConcat(frames, duration, map) {
   used.forEach((fr, i) => {
     const a = map(Math.max(fr.t, 0)), b = i < used.length - 1 ? map(Math.max(used[i + 1].t, 0)) : end;
     if (b - a <= 0 && i < used.length - 1) return;
-    lines.push(`file '${fr.f}'`, `duration ${Math.max(0, b - a).toFixed(4)}`);
+    lines.push(concatFile(fr.f), `duration ${Math.max(0, b - a).toFixed(4)}`);
   });
-  lines.push(`file '${used[used.length - 1].f}'`);
+  lines.push(concatFile(used[used.length - 1].f));
   return lines.join("\n") + "\n";
 }
 

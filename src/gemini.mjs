@@ -7,9 +7,12 @@ import { readJson } from "./util.mjs";
 
 export const GEMINI_MODEL = "gemini-2.5-flash-lite";
 
+/** Where the key file is looked for: DVK_AUTH_FILE, else auth.json next to the publish tokens. */
+export const authFilePath = () => process.env.DVK_AUTH_FILE || path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "dvk", "auth.json");
+
 /** GEMINI_API_KEY, else google.key (or gemini.key) in the auth file; null when there is none. */
 export function readGeminiKey(authFile) {
-  const f = authFile || process.env.DVK_AUTH_FILE || path.join(os.homedir(), "proj", "auth.json");
+  const f = authFile || authFilePath();
   if (process.env.GEMINI_API_KEY) return process.env.GEMINI_API_KEY;
   if (!fs.existsSync(f)) return null;
   const j = readJson(f, {});

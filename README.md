@@ -57,7 +57,7 @@ claude plugin install demo-video@demo-video-kit
 
 Inside Claude Code the same thing is `/plugin install demo-video --marketplace sysilion/demo-video-kit`. `skill/` at the top of the repository is a symlink to `skills/demo-video`, kept for existing setups that point at it.
 
-`edge-tts` runs through `uvx` automatically. You can also `pipx install edge-tts`. Node 20+ is required.
+`edge-tts` runs through `uvx` automatically. You can also `pipx install edge-tts`. Node 22+ is required.
 
 Optional, each used only by the feature named: whisper for `voice: recorded` and `dvk clean` (`brew install whisper-cpp` plus a ggml model, or faster-whisper, which runs through `uvx` on its own), `brew install yt-dlp` for `dvk style learn <URL>`, `brew install aubio` for beat detection. `dvk doctor` lists what is there.
 
@@ -93,7 +93,7 @@ Optional, each used only by the feature named: whisper for `voice: recorded` and
 - **From a repo** it reads the README (title, intro, features, commands, code), package metadata (`package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`), routes (Next.js/Nuxt/SvelteKit file routes, Express/Fastify/Flask/FastAPI and React Router declarations) and CLIs. A static page in the repo (`site/`, `public/`, `docs/`…) is served and crawled locally. For an app that needs a server, start it and add `--url http://localhost:3000`; the routes it found are crawled first. The repo is only read; the draft goes to `dir`.
 - **From a URL** it crawls a few same-origin pages with Playwright (`--pages 4`), collecting headings, buttons, links, inputs and a ranked list of selectors for each: `#id`, `data-testid`, `name`/`aria-label`/`placeholder`, `href`, stable classes, then a short structural path. Generated ids and CSS-module classes are skipped.
 
-The draft is a hook card, one to three flows (by `--duration`), and a CTA card, with narration in `--lang ko|en` and the chosen `--style`. On a local page the flow really types and clicks; on a remote site it only hovers, highlights and scrolls, so nothing is submitted to someone else's server. Narration comes from deterministic templates. With `--llm gemini` (or `DVK_LLM=gemini`; free tier, key from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`) Gemini rewrites the hook, the narration and the bullets from the collected facts; the line counts, URLs and selectors stay as collected, so the model cannot invent a step. Without a key, or if the call fails, the template text is kept.
+The draft is a hook card, one to three flows (by `--duration`), and a CTA card, with narration in `--lang ko|en` and the chosen `--style`. On a local page the flow really types and clicks; on a remote site it only hovers, highlights and scrolls, so nothing is submitted to someone else's server. Narration comes from deterministic templates. With `--llm gemini` (or `DVK_LLM=gemini`; free tier, key from `GEMINI_API_KEY` or [the auth file](#the-gemini-key)) Gemini rewrites the hook, the narration and the bullets from the collected facts; the line counts, URLs and selectors stay as collected, so the model cannot invent a step. Without a key, or if the call fails, the template text is kept.
 
 Before it finishes, `init --from` runs `dvk check --dry-run` on the draft. A selector that does not resolve is replaced by the element's next candidate; when none is left the step is marked `optional: true` and flagged in a comment at the top of the file and in the command output. Third-party requests that fail on a real site go to `check.ignoreRequests`. The exit code is non-zero if the dry run still fails.
 
@@ -232,7 +232,14 @@ The planner uses these levers in order:
 
 When the result runs short, it uses `long` variants, a slightly calmer read, then extra hold. After recording, it checks the real length. If the cut runs over, it re-plans once with measured timings. Any remaining gap is padded with frozen frames, so the cut lands within ±5%, or `report.json` explains why it couldn't.
 
-There is no need to write variants by hand: `--auto-variants simple` trims deterministically, and `--auto-variants llm` asks Gemini's free tier for shorter lines, falling back to `simple` if that fails. The Gemini key is read from `GEMINI_API_KEY` or `google.key` in `~/proj/auth.json`, and is never printed.
+There is no need to write variants by hand: `--auto-variants simple` trims deterministically, and `--auto-variants llm` asks Gemini's free tier for shorter lines, falling back to `simple` if that fails. 
+### The Gemini key
+
+The optional Gemini features look for a key in this order, and never print it:
+
+1. the `GEMINI_API_KEY` environment variable
+2. `google.key` (or `gemini.key`) in the JSON file that `DVK_AUTH_FILE` points to
+3. the same field in `~/.config/dvk/auth.json` (`$XDG_CONFIG_HOME/dvk/auth.json` when that is set): `{"google": {"key": "..."}}`
 
 ## Quality report
 
@@ -275,7 +282,7 @@ The beats and tempo of the track are detected (with `aubio` when installed, othe
 dvk translate storyboard.yaml --to en,ja [--glossary terms.yaml] [--dry-run] [--build]
 ```
 
-Narration, captions and card text (titles, bullets, chapters, labels, pops, typed text) become language maps, written into the YAML in place with comments kept. Translation uses Gemini's free tier (`GEMINI_API_KEY`, or `google.key` in the auth file) and is cached per string. Before a string is sent, `{placeholders}`, `{{base}}`, `${VARS}`, `` `code` ``, URLs and glossary terms are replaced by tokens, and a translation is only accepted when every token comes back; otherwise the source text stays. `translate: {glossary: [Tasklet, {CLI: {ja: コマンドライン}}]}` keeps or maps product terms. Without a key the command fails with the reason and shows how to add the text by hand.
+Narration, captions and card text (titles, bullets, chapters, labels, pops, typed text) become language maps, written into the YAML in place with comments kept. Translation uses Gemini's free tier (key from `GEMINI_API_KEY` or [the auth file](#the-gemini-key)) and is cached per string. Before a string is sent, `{placeholders}`, `{{base}}`, `${VARS}`, `` `code` ``, URLs and glossary terms are replaced by tokens, and a translation is only accepted when every token comes back; otherwise the source text stays. `translate: {glossary: [Tasklet, {CLI: {ja: コマンドライン}}]}` keeps or maps product terms. Without a key the command fails with the reason and shows how to add the text by hand.
 
 Each language gets an edge-tts voice of its own: a voice pinned for one language (`ko-KR-InJoonNeural`) is swapped for the same-gender voice of the language being built, and 18 languages have defaults. A dubbed language is then fitted to the length of the original through the planner (shorter variants, a slightly faster or calmer read), so every cut lands on the same timing. Instead of running the command, set `translate: {auto: true}` and list `languages: [ko, en, ja]`: missing languages are translated in memory at build time, nothing is written.
 
@@ -344,9 +351,11 @@ The title, description, tags, chapters (from `<name>.chapters.txt`, when YouTube
 
 ## Rendering on GitHub Actions
 
-[`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards and runs the tests on every push that touches `examples/`, `templates/`, the source (`src/`, `bin/`, `test/`, `package.json`) or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
+[`.github/workflows/render.yml`](.github/workflows/render.yml) renders the example storyboards on every push that touches `examples/`, `templates/`, the source (`src/`, `bin/`, `package.json`) or the workflow, and on demand (Actions → render → Run workflow, optionally with your own storyboard path, language and extra `dvk build` flags). It installs ffmpeg, CJK fonts, tesseract, Chromium and edge-tts on a stock Ubuntu runner, builds each storyboard in its own matrix job, and uploads the mp4s, captions, thumbnails, the editable timeline and `report.json` as artifacts. npm, the Playwright browser and the narration cache are cached between runs. The job summary lists each video with its length, voice and check result.
 
-It needs no paid service and no secret. If the runner cannot reach the voice service, narration falls back to a silent placeholder of the right length (`DVK_TTS_FALLBACK=mock`), so the render still completes and the summary says so. `DVK_TTS=mock` forces that placeholder, which is also handy for offline work. A `GEMINI_API_KEY` repository secret is optional: with it, the `draft` job writes its storyboard with Gemini; without it the deterministic templates are used. Two more jobs run the tests on Linux and, on a macOS runner, compile the ScreenCaptureKit helper and run the desktop-scene tests.
+It needs no paid service and no secret. If the runner cannot reach the voice service, narration falls back to a silent placeholder of the right length (`DVK_TTS_FALLBACK=mock`), so the render still completes and the summary says so. `DVK_TTS=mock` forces that placeholder, which is also handy for offline work. A `GEMINI_API_KEY` repository secret is optional: with it, the `draft` job writes its storyboard with Gemini; without it the deterministic templates are used. The job fails when a build, its check or its QA report fails.
+
+The tests have a workflow of their own, [`ci.yml`](.github/workflows/ci.yml), which runs on every pull request and every push to `main`: on Linux, and, on a macOS runner, compile the ScreenCaptureKit helper and run the desktop-scene tests.
 
 To use it in your own repository, copy the workflow, install dvk in it (`npm install demo-video-kit`) and point the matrix at your storyboards.
 
@@ -433,6 +442,7 @@ These cover the storyboard parser, timing math, planner, styles, motion rules, s
 | `src/narrate.mjs`, `tts/`, `voice.mjs`, `asr.mjs` | narration: TTS backends and their cache, the user's recorded voice, whisper alignment |
 | `src/fit.mjs`, `planner.mjs`, `shorten.mjs` | length fitting: estimates, the planner, short narration variants |
 | `src/servers.mjs`, `setup.mjs`, `terminal.mjs` | what a recording runs against: the static server, `setup:`/`teardown:`, captured terminal output |
+| `src/lifecycle.mjs` | stops services, teardown and the browser when dvk is interrupted |
 | `src/record.mjs`, `stage/`, `desktop.mjs`, `desktop/`, `vhs.mjs` | recorders: headless Chromium, the stage page, macOS windows, vhs |
 | `src/compose.mjs`, `captions.mjs`, `timing.mjs`, `idle.mjs`, `beats.mjs`, `sfx.mjs`, `export.mjs` | assembly: ffmpeg graphs, captions, timeline math, idle compression, beat sync, sound effects, OTIO/FCPXML |
 | `src/verify.mjs`, `check.mjs`, `qa.mjs`, `review.mjs`, `output.mjs` | pre-flight and check, forbidden/expected text and OCR, the quality report, the review sheet, output paths |
