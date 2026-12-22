@@ -9,7 +9,7 @@ import http from "node:http";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import YAML from "yaml";
-import { expandEnv, loadStoryboard } from "./storyboard.mjs";
+import { loadStoryboard, parseStoryboard } from "./storyboard.mjs";
 import { build as realBuild, outDir, planFit } from "./build.mjs";
 import { estimateScene, estimateStarts, VARIANTS } from "./planner.mjs";
 import { cachedDuration, mockDuration } from "./tts/index.mjs";
@@ -78,7 +78,7 @@ export async function studio(file, { port = 4173, lang, log = console.log, deps 
   if (abs.endsWith(".json")) throw new Error("dvk studio edits YAML storyboards");
   const build = deps.build || realBuild;
   const readDoc = () => YAML.parseDocument(fs.readFileSync(abs, "utf8"));
-  const loadWith = (doc, l) => loadStoryboard(abs, { lang: l, raw: YAML.parse(expandEnv(doc.toString())) });
+  const loadWith = (doc, l) => loadStoryboard(abs, { lang: l, raw: parseStoryboard(doc.toString({ lineWidth: 0 })) });
   let job = { running: false, log: [], done: false, error: null, result: null, id: 0 };
 
   const state = (l) => {
@@ -166,7 +166,7 @@ export async function studio(file, { port = 4173, lang, log = console.log, deps 
           const doc = readDoc();
           applySceneEdit(doc, +m[1], body, l || doc.toJS().lang || "en");
           const text = doc.toString({ lineWidth: 0 });
-          loadStoryboard(abs, { lang: l, raw: YAML.parse(expandEnv(text)) });   // refuse an edit that breaks the storyboard
+          loadStoryboard(abs, { lang: l, raw: parseStoryboard(text) });   // refuse an edit that breaks the storyboard
           fs.writeFileSync(abs, text);
           return json(res, 200, state(l));
         }

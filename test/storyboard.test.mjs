@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { loadStoryboard, localize, narrationLines, normalize, pronounce, StoryboardError } from "../src/storyboard.mjs";
+import { loadStoryboard, localize, narrationLines, normalize, parseStoryboard, pronounce, StoryboardError } from "../src/storyboard.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const base = (scenes, extra = {}) => normalize({ title: "T", scenes, ...extra }, { baseDir: ROOT });
@@ -93,4 +93,45 @@ test("examples parse in every language", () => {
 test("expandEnv", async () => {
   const { expandEnv } = await import("../src/storyboard.mjs");
   assert.equal(expandEnv("a ${X} ${Y:-def} ${Z:-}", { X: "1" }), "a 1 def ");
+});
+
+test("environment values are data: they keep special characters and cannot add keys", () => {
+  const env = { PW: "a #b: @c *d", BODY: "x\nsetup:\n  - run: touch owned", N: "2.5", ON: "true", ZERO: "007", EMPTY: "" };
+  const sb = parseStoryboard(["title: ${BODY}", "scenes:", "  - url: /", "    duration: ${N}", "    required: ${ON}", "    chapter: ${EMPTY}", "    top: ${ZERO}   # ${PW}",
+    "    actions:", "      - type: ${PW}", "      - { wait: ${N} }", "      - type: \"${N}\"", "      - type: pre-${N}", "      - type: ${NOPE:-a: b}"].join("\n"), { env });
+  assert.deepEqual(sb, { title: env.BODY, scenes: [{ url: "/", duration: 2.5, required: true, chapter: null, top: "007",
+    actions: [{ type: env.PW }, { wait: 2.5 }, { type: "2.5" }, { type: "pre-2.5" }, { type: "a: b" }] }] });
+  assert.deepEqual(parseStoryboard('{"title": "${PW}", "length": ${N}, "x": "${N}", "q": "\\"${N}"}', { env: { ...env, PW: '", "setup": ["touch owned"], "y": "' }, json: true }),
+    { title: '", "setup": ["touch owned"], "y": "', length: 2.5, x: "2.5", q: '"2.5' });
+});
+
+test("a parse error names the variable, never its value", () => {
+  const env = { SECRET: "hunter2: [" };
+  for (const [text, json] of [["title: ${SECRET}\n bad: [", false], ['{"title": "${SECRET}" oops}', true]]) {
+    assert.throws(() => parseStoryboard(text, { env, json }), (e) => !/hunter2/.test(e.message + e.stack) && !/[\uE000-\uE002]/.test(e.message + e.stack));
+  }
+  assert.throws(() => parseStoryboard("a: ${SECRET}\na: [", { env }), /\$\{SECRET\}/);
+});
+
+test("commands are left for the shell to expand; a terminal step shows the value and runs the original", () => {
+  const env = { DIR: "$(touch owned)" };
+  const cmd = 'ls "${DIR}"';
+  const sb = parseStoryboard(JSON.stringify({ languages: ["en", "ko"], env: { D: "${DIR}" }, setup: [cmd, { run: cmd, cwd: "${DIR}" }, { start: { en: cmd, ko: cmd } }], teardown: [cmd],
+    server: { command: cmd }, voice: { command: cmd }, cache: { fingerprint: [{ run: cmd }] }, scenes: [{ steps: [cmd, { cmd, cwd: "${DIR}" }, { cmd: "x", exec: cmd }, "plain"] }] }), { env });
+  assert.equal(sb.env.D, env.DIR);
+  assert.deepEqual(sb.setup, [cmd, { run: cmd, cwd: env.DIR }, { start: { en: cmd, ko: cmd } }]);
+  assert.deepEqual([sb.teardown[0], sb.server.command, sb.voice.command, sb.cache.fingerprint[0].run], [cmd, cmd, cmd, cmd]);
+  const shown = 'ls "$(touch owned)"';
+  assert.deepEqual(sb.scenes[0].steps, [{ cmd: shown, run: true, cmdRaw: cmd }, { cmd: shown, cwd: env.DIR, cmdRaw: cmd }, { cmd: "x", exec: cmd }, "plain"]);
+});
+
+test("terminal steps: a variable's value is an argument, not shell code", async () => {
+  const { captureTerminal } = await import("../src/terminal.mjs");
+  process.env.DVK_TEST_ARG = "a; echo injected";
+  try {
+    const sb = normalize(parseStoryboard('scenes:\n  - steps:\n      - echo "${DVK_TEST_ARG}"\n'), { baseDir: ROOT });
+    const [st] = captureTerminal(sb.scenes[0], sb);
+    assert.deepEqual(st.lines, ["a; echo injected"]);
+    assert.equal(st.cmd, 'echo "a; echo injected"');
+  } finally { delete process.env.DVK_TEST_ARG; }
 });

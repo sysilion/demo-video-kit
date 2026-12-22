@@ -1,6 +1,8 @@
 # Storyboard reference
 
-A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` and `${VAR:-default}` are expanded from the environment before parsing.
+A storyboard is a YAML (or JSON) file. Paths are relative to the file. `${VAR}` and `${VAR:-default}` are filled in from the environment.
+
+A variable's value is data: it may contain `#`, `:`, quotes or line breaks, and it cannot add keys or lists to the storyboard. As in a shell, the default also applies to an empty variable. An unquoted value that is a number, `true`/`false` or empty once filled in has that type (`wait: ${SECS}`); quote it to keep text (`type: "${PIN}"`). Commands (`run` and `start` in `setup:`/`teardown:`, `server.command`, `voice.command`, `cache.fingerprint` `run`, and terminal `cmd`/`exec`) are not filled in by dvk: the shell expands the variable, so write `"${VAR}"` in double quotes there as in any script. The terminal scene still shows the filled-in command.
 
 ## Top level
 
