@@ -6,8 +6,22 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 
 ## [Unreleased]
 
+### Changed
+
+- Node 22 or newer is required (Node 20 is past its end of life, and the tests ran on 22 only).
+- **The default Gemini key file moved** from `~/proj/auth.json` to `~/.config/dvk/auth.json` (or `$XDG_CONFIG_HOME/dvk/auth.json`). `GEMINI_API_KEY` and `DVK_AUTH_FILE` work as before; to keep the old file, set `DVK_AUTH_FILE=~/proj/auth.json`.
+- `${VAR}` in a storyboard is filled in after parsing, so a value with `#`, `:`, quotes or line breaks stays one value and can no longer add keys, and a parse error no longer shows it. Three things follow: a list or a mapping can no longer come out of a variable, an empty variable takes the `:-` default, and commands (`run:`, `start:`, `cmd`, …) are expanded by the shell instead of dvk, so `'${VAR}'` in single quotes stays as written and a variable that holds a whole command line needs `eval "$VAR"`.
+- A flag that needs a value (`--lang`, `--out`, …) reports a usage error when there is none.
+- Scene encodes run a few at a time (half the number of CPU cores) instead of all at once.
+- The tests run on every pull request (`ci.yml`), and the render workflow fails when a build fails.
+
 ### Fixed
 
+- Ctrl+C (and SIGTERM or a closed terminal) stops the `setup:` services and runs `teardown:` before dvk exits, also while setup is still going. The same happens when the browser cannot be started.
+- The same narration line twice in a row could make the first build fail: two workers wrote the same temporary files.
+- A scene that failed to record left a timer running, which kept `dvk mcp` alive after its client had gone.
+- `--flag=value` keeps a value that contains `=` (`--url=http://localhost:3000/?tab=1`).
+- Narration that starts with a dash works with the `say` voice, and paths with quotes, `$` or backticks work with `piper`, `dvk pr` and recordings.
 - Videos are encoded as limited-range `yuv420p` (they were tagged full-range `yuvj420p`, which some browsers and players handle badly).
 
 ### Added
