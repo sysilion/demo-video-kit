@@ -46,6 +46,23 @@ export const fmtClock = (s) => {
   return h ? `${h}:${p(m)}:${p(sec)}` : `${p(m)}:${p(sec)}`;
 };
 
+/** Run `fn(item, index)` over the items, at most `limit` at a time. After a failure nothing new is started. */
+export async function mapLimit(items, limit, fn) {
+  const res = new Array(items.length);
+  let i = 0, failed = false;
+  const worker = async () => {
+    while (i < items.length && !failed) {
+      const k = i++;
+      try { res[k] = await fn(items[k], k); } catch (e) { failed = true; throw e; }
+    }
+  };
+  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
+  return res;
+}
+
+/** The `file` line of an ffconcat list. A quote in the path is closed, escaped and reopened. */
+export const concatFile = (f) => `file '${String(f).replaceAll("'", "'\\''")}'`;
+
 /** First line of an error's message: what goes into a one-line warning. */
 export const firstLine = (e) => String(e?.message ?? e).split("\n")[0];
 
