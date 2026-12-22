@@ -6,7 +6,7 @@ By taking part you agree to the [code of conduct](CODE_OF_CONDUCT.md). Security 
 
 ## Setup
 
-You need Node 20 or newer and ffmpeg. Everything else is optional and only used by the feature that names it.
+You need Node 22 or newer and ffmpeg. Everything else is optional and only used by the feature that names it.
 
 ```sh
 git clone https://github.com/sysilion/demo-video-kit && cd demo-video-kit
@@ -45,7 +45,7 @@ npm test                               # everything
 node --test test/planner.test.mjs      # one file
 ```
 
-The tests need no network and no API key. Voices, Gemini, the desktop recorder and the upload APIs are replaced by stand-ins; some tests drive headless Chromium against local pages, so Chromium has to be installed. CI runs Node 22, so avoid APIs newer than that.
+The tests need no network and no API key. Voices, Gemini, the desktop recorder and the upload APIs are replaced by stand-ins; some tests drive headless Chromium against local pages, so Chromium has to be installed. CI runs them on every pull request with Node 22, so avoid APIs newer than that.
 
 A change in behaviour needs a test. For something you can only judge by eye (motion, a new look), build a storyboard that shows it and say in the pull request what you looked at; `dvk review` gives a contact sheet without a full render.
 

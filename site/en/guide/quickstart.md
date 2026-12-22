@@ -6,7 +6,7 @@ From nothing to a first video in about five minutes. The steps are written for m
 
 | Tool | Needed | Used for |
 |---|---|---|
-| Node.js 20+ | yes | running dvk |
+| Node.js 22+ | yes | running dvk |
 | ffmpeg | yes | encoding, assembly, loudness |
 | uv | recommended | runs the free `edge-tts` voices through `uvx` |
 | tesseract, tesseract-lang | optional | OCR check of the finished frames |

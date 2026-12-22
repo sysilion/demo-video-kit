@@ -1,0 +1,67 @@
+# The tests, on every pull request and every push to main. No secrets are needed, so pull requests
+# from forks run them too. The example videos are rendered by render.yml.
+name: ci
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # The unit and integration tests on Linux, and the macOS-only parts on a Mac runner:
+  # the ScreenCaptureKit helper must compile, and desktop scenes must skip cleanly in CI.
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - name: System packages
+        run: |
+          for i in 1 2 3; do
+            if sudo apt-get update -qq && sudo apt-get install -y -qq -o Acquire::Retries=3 ffmpeg fonts-noto-cjk libxml2-utils; then break; fi
+            if [ "$i" = 3 ]; then exit 1; fi
+            echo "apt failed (attempt $i), retrying in 30s"; sleep 30
+          done
+      - run: npm ci
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - run: for i in 1 2 3; do npx playwright install --with-deps chromium && break; if [ "$i" = 3 ]; then exit 1; fi; echo "browser install failed (attempt $i), retrying in 30s"; sleep 30; sudo apt-get update -qq || true; done
+      - run: pip install --user opentimelineio || true
+      - run: npm test
+
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Compile the ScreenCaptureKit helper
+        run: |
+          swiftc -O src/desktop/capture.swift -o dvk-capture
+          ./dvk-capture --check || echo "Screen Recording is not granted on CI runners (expected)"
+      - name: Desktop scene tests (mock recorder; real recording is skipped in CI)
+        run: |
+          brew install ffmpeg >/dev/null
+          npx playwright install chromium
+          node --test test/desktop.test.mjs test/tts.test.mjs
