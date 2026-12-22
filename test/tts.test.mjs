@@ -85,3 +85,14 @@ test("piper: paths with quotes and $( ) are passed as they are, the text on stdi
     assert.equal(fs.readFileSync(out, "utf8"), `${model}|Hello.`);
   });
 });
+
+test("command voice: a new value of a variable in the command is a new recording", { skip: !has("ffmpeg") }, async () => {
+  const dir = tmp(), voice = { backend: "command", voice: "x", command: 'ffmpeg -v error -f lavfi -i sine=d="${DVK_TEST_SECS}" {out}' };
+  try {
+    process.env.DVK_TEST_SECS = "1";
+    const a = await synth("Hi.", voice, dir);
+    process.env.DVK_TEST_SECS = "2";
+    const b = await synth("Hi.", voice, dir);
+    assert.ok(a.duration < 1.2 && b.duration > 1.8, `${a.duration} ${b.duration}`);
+  } finally { delete process.env.DVK_TEST_SECS; }
+});

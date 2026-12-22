@@ -14,9 +14,10 @@ export function sh(cmd, args, opts = {}) {
 }
 
 // async variant for long ffmpeg runs (keeps the event loop free)
-export function run(cmd, args, opts = {}) {
+export function run(cmd, args, { onSpawn, ...opts } = {}) {
   return new Promise((resolve, reject) => {
     const p = spawn(cmd, args, { stdio: ["ignore", "pipe", "pipe"], ...opts });
+    onSpawn?.(p);
     let out = "", err = "";
     p.stdout.on("data", (d) => (out += d));
     p.stderr.on("data", (d) => (err += d));
@@ -59,6 +60,10 @@ export async function mapLimit(items, limit, fn) {
   await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
   return res;
 }
+
+export const ENV_VAR = /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/g;
+/** Fill ${VAR} and ${VAR:-default} in one string. As in a shell, an empty variable takes the default too. */
+export const expandEnv = (text, env = process.env) => text.replace(ENV_VAR, (_, k, d) => env[k] || (d ?? ""));
 
 /** The `file` line of an ffconcat list. A quote in the path is closed, escaped and reopened. */
 export const concatFile = (f) => `file '${String(f).replaceAll("'", "'\\''")}'`;

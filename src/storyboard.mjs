@@ -9,6 +9,9 @@ import { normalizeSteps } from "./setup.mjs";
 import { normalizeDesktopAction } from "./desktop.mjs";
 import { normalizeIdle } from "./idle.mjs";
 import { normalizeBeatSync } from "./beats.mjs";
+import { ENV_VAR, expandEnv } from "./util.mjs";
+
+export { expandEnv };
 
 export const SCENE_TYPES = ["card", "browser", "terminal", "image", "video", "code", "punchline", "diagram", "desktop"];
 export const ACTIONS = ["goto", "click", "type", "press", "hover", "wait", "waitFor", "scroll", "highlight",
@@ -47,13 +50,11 @@ export function loadStoryboard(file, opts = {}) {
   return normalize(raw, { ...opts, baseDir: path.dirname(abs), file: abs });
 }
 
-const ENV_VAR = /\$\{([A-Z_][A-Z0-9_]*)(?::-([^}]*))?\}/g;
-/** Fill ${VAR} and ${VAR:-default} in one string. As in a shell, an empty variable takes the default too. */
-export const expandEnv = (text, env = process.env) => text.replace(ENV_VAR, (_, k, d) => env[k] || (d ?? ""));
-
 // While parsing, a placeholder is a token of private-use characters: valid anywhere a value may stand.
 const TOKEN = /\uE000(\d+)\uE001/g;
-const PLAIN = "\uE002";   // marks an unquoted value, which may turn into a number, true/false or null
+// how the string around a token was quoted, put in front of it while its placeholders are still tokens
+const PLAIN = "\uE002", DOUBLE = "\uE003", SINGLE = "\uE004";
+const STYLE = { PLAIN, QUOTE_DOUBLE: DOUBLE, QUOTE_SINGLE: SINGLE };
 
 /**
  * YAML or JSON text → plain object, with ${VAR} filled in after parsing: a variable's value is data. It
@@ -64,54 +65,70 @@ const PLAIN = "\uE002";   // marks an unquoted value, which may turn into a numb
 export function parseStoryboard(text, { json = false, env = process.env } = {}) {
   const vars = [];
   const tokens = text.replace(ENV_VAR, (v) => `\uE000${vars.push(v) - 1}\uE001`);
-  const asWritten = (s) => s.replaceAll(PLAIN, "").replace(TOKEN, (t, i) => vars[i] ?? t);
   let raw;
   try {
-    if (json) raw = JSON.parse(tokens.replace(/"(?:\\.|[^"\\])*"|\uE000\d+\uE001/g, (m) => (m[0] === '"' ? m : `"${PLAIN}${m}"`)));
+    if (json) raw = JSON.parse(tokens.replace(/"((?:\\.|[^"\\])*)"|\uE000\d+\uE001/g, (m, str) => (str === undefined ? `"${PLAIN}${m}"` : str.includes("\uE000") ? `"${DOUBLE}${str}"` : m)));
     else {
       const doc = YAML.parseDocument(tokens);
       if (doc.errors.length) throw doc.errors[0];
-      YAML.visit(doc, { Scalar(_, node) { if (node.type === "PLAIN" && typeof node.value === "string" && node.value.includes("\uE000")) node.value = PLAIN + node.value; } });
+      YAML.visit(doc, { Scalar(_, node) {
+        if (typeof node.value !== "string" || !node.value.includes("\uE000")) return;
+        node.value = (node.type === "PLAIN" && node.tag ? "" : STYLE[node.type] ?? "") + node.value;   // !!str ${X} is text
+      } });
       raw = doc.toJS();
     }
-  } catch (e) { e.message = asWritten(e.message); e.stack = asWritten(String(e.stack)); throw e; }
+  } catch (e) {
+    const named = (s) => String(s).replace(/[\uE002-\uE004]/g, "").replace(TOKEN, (t, i) => vars[i] ?? t);
+    e.message = named(e.message); e.stack = named(e.stack);
+    throw e;
+  }
   if (!vars.length) return raw;
 
+  // the string with its placeholders back; escapes in a default mean what they mean in the quotes around it
+  const asWritten = (s) => {
+    const style = /^[\uE002-\uE004]/.test(s) ? s[0] : "";
+    return s.slice(style.length).replace(TOKEN, (t, i) => (vars[i] ?? t).replace(/^(\$\{\w+:-)([^]*)\}$/, (_, head, d) =>
+      `${head}${style === DOUBLE ? unquote(`"${d}"`, d) : style === SINGLE ? d.replaceAll("''", "'") : d}}`));
+  };
   const fill = (s) => {
-    const plain = s.startsWith(PLAIN), v = expandEnv(asWritten(s), env);
-    return plain ? plainValue(v) : v;
+    const written = asWritten(s), v = expandEnv(written, env);
+    if (s[0] !== PLAIN) return v;
+    // title: ${T:-"Hello: world"}: the default was written as a quoted value of its own
+    if (/^(["'])[^]*\1$/.test(v) && written === `\${${/^\$\{(\w+)/.exec(written)?.[1]}:-${v}}`) return unquote(v, v);
+    return plainValue(v);
   };
   const langs = [].concat(raw?.languages ?? [], raw?.lang ?? []);
   const walk = (v, at) => {
-    if (typeof v === "string") return isCommand(at.filter((k) => !langs.includes(k))) ? asWritten(v) : fill(v);
+    const where = at.filter((k) => !langs.includes(k)).join("/");
+    const step = /^scenes\/\d+\/steps\/\d+$/.test(where);
+    if (typeof v === "string") {
+      if (COMMANDS.some((re) => re.test(where))) return asWritten(v);
+      // a terminal step shows its command filled in and runs it as written
+      return step && v.includes("\uE000") ? { cmd: fill(v), run: true, cmdRaw: asWritten(v) } : fill(v);
+    }
     if (Array.isArray(v)) return v.map((x, i) => walk(x, [...at, i]));
     if (!isObj(v)) return v;
-    return Object.fromEntries(Object.entries(v).map(([k, x]) => [expandEnv(asWritten(k), env), walk(x, [...at, k])]));
+    const out = Object.fromEntries(Object.entries(v).map(([k, x]) => [expandEnv(asWritten(k), env), walk(x, [...at, k])]));
+    if (step && v.cmd != null && JSON.stringify(v.cmd).includes("\uE000"))
+      out.cmdRaw = isObj(v.cmd) ? Object.fromEntries(Object.entries(v.cmd).map(([l, c]) => [l, asWritten(String(c))])) : asWritten(String(v.cmd));
     return out;
   };
-  const out = walk(raw, []);
-  // a terminal step shows its command filled in and runs it as written
-  for (const [i, s] of (Array.isArray(raw?.scenes) ? raw.scenes : []).entries()) {
-    if (!Array.isArray(s?.steps)) continue;
-    s.steps.forEach((st, k) => {
-      const cmd = isObj(st) ? st.cmd : st;
-      if (cmd == null || !JSON.stringify(cmd).includes("\uE000")) return;
-      const step = isObj(st) ? out.scenes[i].steps[k] : { cmd: out.scenes[i].steps[k], run: true };
-      out.scenes[i].steps[k] = { ...step, cmdRaw: isObj(cmd) ? Object.fromEntries(Object.entries(cmd).map(([l, c]) => [l, asWritten(String(c))])) : asWritten(String(cmd)) };
-    });
-  }
-  return out;
+  return walk(raw, []);
 }
 
 // Strings that are handed to `sh -c` with the environment they need.
 const COMMANDS = [/^(setup|teardown)\/\d+(\/(run|start))?$/, /^server\/command$/, /^voice\/command$/, /^cache\/fingerprint\/\d+\/run$/, /^scenes\/\d+\/steps\/\d+\/exec$/];
-const isCommand = (at) => COMMANDS.some((re) => re.test(at.join("/")));
 
-// What an unquoted YAML value means. Digits that would not survive as a number (007, 1e5) stay text.
+function unquote(quoted, fallback) {
+  try { return String(YAML.parse(quoted)); } catch { return fallback; }
+}
+
+// What an unquoted YAML value means. Digits that would not survive as a number (007, +82…, 1e5) stay text.
 function plainValue(v) {
-  if (/^(~|null|Null|NULL)?$/.test(v)) return null;
-  if (/^(true|True|TRUE|false|False|FALSE)$/.test(v)) return v[0].toLowerCase() === "t";
-  if (/^-?(0|[1-9]\d*)(\.\d+)?$/.test(v) && Math.abs(Number(v)) <= Number.MAX_SAFE_INTEGER) return Number(v);
+  const t = v.trim();
+  if (/^(~|null|Null|NULL)?$/.test(t)) return null;
+  if (/^(true|True|TRUE|false|False|FALSE)$/.test(t)) return t[0].toLowerCase() === "t";
+  if (/^-?((0|[1-9]\d*)(\.\d+)?|\.\d+)$/.test(t) && Math.abs(Number(t)) <= Number.MAX_SAFE_INTEGER) return Number(t);
   return v;
 }
 

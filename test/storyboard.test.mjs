@@ -135,3 +135,12 @@ test("terminal steps: a variable's value is an argument, not shell code", async 
     assert.equal(st.cmd, 'echo "a; echo injected"');
   } finally { delete process.env.DVK_TEST_ARG; }
 });
+
+test("defaults keep their quoting, plain numbers their type, and steps per language stay safe", () => {
+  const env = { HALF: ".5", SPACED: " 5", PHONE: "+8210", TWO: "2.0", EVIL: "x; echo no" };
+  const y = ["languages: [en, ko]", 'title: ${T:-"Hello: world"}', 'name: "${T:-a\\nb}"', "badge: '${T:-it''s}'", 'setup: ["echo \\"${T:-a\\\\b}\\""]', "n: [\"${HALF}\", x]", "half: ${HALF}", "five: ${SPACED}", "phone: ${PHONE}", "text: !!str ${TWO}",
+    "scenes:", "  - steps:", "      en: [{ cmd: 'echo ${EVIL}' }]", "      ko: ['echo ${EVIL}']"].join("\n");
+  assert.deepEqual(parseStoryboard(y, { env }), { languages: ["en", "ko"], title: "Hello: world", name: "a\nb", badge: "it's", setup: ['echo "${T:-a\\b}"'], n: [".5", "x"], half: 0.5, five: 5, phone: "+8210", text: "2.0",
+    scenes: [{ steps: { en: [{ cmd: "echo x; echo no", cmdRaw: "echo ${EVIL}" }], ko: [{ cmd: "echo x; echo no", run: true, cmdRaw: "echo ${EVIL}" }] } }] });
+  assert.equal(parseStoryboard('{"t": "${T:-a\\"b}"}', { env, json: true }).t, 'a"b');
+});

@@ -3,7 +3,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { has, hash, mapLimit, mkdirp, probeDuration, readJson, run, sh } from "../util.mjs";
+import { expandEnv, has, hash, mapLimit, mkdirp, probeDuration, readJson, run, sh } from "../util.mjs";
 
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 
@@ -128,6 +128,9 @@ export function mockDuration(text, rate = 1) {
   return Math.max(0.6, (chars * 0.07 + pauses * 0.18) / (typeof rate === "number" && rate > 0 ? rate : 1));
 }
 
+// The command still holds ${VAR} for the shell to expand: a new value is a new voice.
+const lineHash = (text, voice) => hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command && expandEnv(voice.command), text);
+
 // Synthesize one line, cached by (backend, voice, rate, pitch, text). Returns the trimmed wav,
 // its duration and, when the backend reports them (edge), word boundaries relative to the
 // trimmed wav: [{text, start, end}]. Other backends return words: null (timing is estimated).
@@ -139,7 +142,7 @@ export async function synth(text, voice, cacheDir) {
   const be = backends[voice.backend];
   if (!be) throw new Error(`unknown TTS backend "${voice.backend}" (use ${Object.keys(backends)})`);
   mkdirp(cacheDir);
-  const key = hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text);
+  const key = lineHash(text, voice);
   const wav = path.join(cacheDir, `${key}.wav`);
   const wordsFile = path.join(cacheDir, `${key}.words.json`);
   if (!inFlight.has(wav)) {
@@ -171,7 +174,9 @@ async function synthTo({ wav, wordsFile }, { be, text, voice, cacheDir, key }) {
     fs.renameSync(part, wav);
     fs.renameSync(`${tmp}.words.json`, wordsFile);
   } finally {
-    for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${name}.`)) fs.rmSync(path.join(cacheDir, f), { force: true });
+    // ours, and what a killed run left behind for this line
+    const stale = (f) => f.startsWith(`${key}.tmp`) && Date.now() - (fs.statSync(path.join(cacheDir, f), { throwIfNoEntry: false })?.mtimeMs ?? 0) > 3600e3;
+    for (const f of fs.readdirSync(cacheDir)) if (f.startsWith(`${name}.`) || stale(f)) fs.rmSync(path.join(cacheDir, f), { force: true });
   }
 }
 
@@ -182,7 +187,7 @@ export function shiftWords(words, cut, dur) {
 
 // Length of a line if it has been synthesized before (no network, no synthesis): for live previews.
 export function cachedDuration(text, voice, cacheDir) {
-  const wav = path.join(cacheDir, `${hash(voice.backend, voice.voice, pct(voice.rate), voice.pitch, voice.model, voice.command, text)}.wav`);
+  const wav = path.join(cacheDir, `${lineHash(text, voice)}.wav`);
   try { return fs.existsSync(wav) ? probeDuration(wav) : null; } catch { return null; }
 }
 
